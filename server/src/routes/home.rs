@@ -8,14 +8,14 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use super::library::{
-    self, BrowseQuery, EpisodeSummary, MovieSummary, SeriesSummary, SortOrder, load_episode,
-    load_series_header,
-};
+use std::collections::HashMap;
+
+use super::library::{self, BrowseQuery, MovieSummary, SeriesSummary, SortOrder};
 use crate::{
     AppState,
     auth::{CurrentDevice, User},
     error::{ApiError, ApiResult},
+    library::versions,
     playback::SubtitleMode,
     userdata::{self, MarkableKind, PlayableKind},
 };
@@ -77,7 +77,7 @@ pub async fn set_played(
 // ---- Home -------------------------------------------------------------------------------
 
 /// A movie or an episode, ready to show as a card.
-#[derive(Serialize, ToSchema)]
+#[derive(Clone, Serialize, ToSchema)]
 pub struct HomeItem {
     pub kind: PlayableKind,
     pub id: i64,
@@ -97,56 +97,155 @@ pub struct HomeItem {
     pub duration_ms: Option<i64>,
 }
 
-/// A card for any playable item.
-pub async fn item_card(
+/// Cards for several items, in the order given, with a query per kind whatever their
+/// number: Home shows forty and a device's download plan can hold hundreds (D117).
+/// An item that isn't there (any more) is `NotFound`, as when each was read alone.
+pub async fn item_cards(
     state: &AppState,
     user: &User,
-    kind: PlayableKind,
-    id: i64,
-) -> ApiResult<HomeItem> {
-    match kind {
-        PlayableKind::Movie => movie_item(state, user, id).await,
-        PlayableKind::Episode => episode_item(state, user, id).await,
+    items: &[(PlayableKind, i64)],
+) -> ApiResult<Vec<HomeItem>> {
+    let ids_of = |kind: PlayableKind| {
+        let ids: Vec<i64> = items
+            .iter()
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, id)| *id)
+            .collect();
+        serde_json::to_string(&ids).expect("serializable")
+    };
+    let mut cards: HashMap<(PlayableKind, i64), HomeItem> = HashMap::new();
+    if items.iter().any(|(k, _)| *k == PlayableKind::Movie) {
+        let movies: Vec<MovieCard> = sqlx::query_as(concat!(
+            "SELECT m.id,
+               COALESCE(
+                 (SELECT title FROM translations WHERE item_kind = 'movie' AND item_id = m.id AND language = ?1),
+                 (SELECT title FROM translations WHERE item_kind = 'movie' AND item_id = m.id AND language = ?2),
+                 m.parsed_title) AS title,
+               COALESCE(
+                 (SELECT overview FROM translations WHERE item_kind = 'movie' AND item_id = m.id AND language = ?1),
+                 (SELECT overview FROM translations WHERE item_kind = 'movie' AND item_id = m.id AND language = ?2)
+               ) AS overview,
+               m.poster_path, m.backdrop_path,
+               COALESCE((SELECT position_ms FROM user_item_data u
+                  WHERE u.user_id = ?3 AND u.item_kind = 'movie' AND u.item_id = m.id), 0) AS position_ms,
+               -- The duration of the version this user plays (D102).
+               ",
+            versions::played_file_sql!("mf.duration_ms", "'movie'", "m.id", "?3"),
+            " AS duration_ms
+             FROM movies m
+             WHERE m.missing_since IS NULL AND m.id IN (SELECT value FROM json_each(?4))",
+        ))
+        .bind(&user.language)
+        .bind(&state.config.default_language)
+        .bind(user.id)
+        .bind(ids_of(PlayableKind::Movie))
+        .fetch_all(&state.db)
+        .await?;
+        for m in movies {
+            cards.insert(
+                (PlayableKind::Movie, m.id),
+                HomeItem {
+                    kind: PlayableKind::Movie,
+                    id: m.id,
+                    title: m.title,
+                    subtitle: None,
+                    series_id: None,
+                    season_number: None,
+                    episode_number: None,
+                    overview: m.overview,
+                    image_path: m.backdrop_path.clone(),
+                    backdrop_path: m.backdrop_path,
+                    poster_path: m.poster_path,
+                    position_ms: m.position_ms,
+                    duration_ms: m.duration_ms,
+                },
+            );
+        }
     }
+    if items.iter().any(|(k, _)| *k == PlayableKind::Episode) {
+        let episodes: Vec<EpisodeCard> = sqlx::query_as(
+            "SELECT e.id, e.series_id, e.season_number, e.episode_number,
+               COALESCE(
+                 (SELECT title FROM translations WHERE item_kind = 'episode' AND item_id = e.id AND language = ?1),
+                 (SELECT title FROM translations WHERE item_kind = 'episode' AND item_id = e.id AND language = ?2)
+               ) AS title,
+               COALESCE(
+                 (SELECT overview FROM translations WHERE item_kind = 'episode' AND item_id = e.id AND language = ?1),
+                 (SELECT overview FROM translations WHERE item_kind = 'episode' AND item_id = e.id AND language = ?2)
+               ) AS overview,
+               e.still_path,
+               (SELECT duration_ms FROM media_files mf
+                WHERE mf.item_kind = 'episode' AND mf.item_id = e.id AND mf.missing_since IS NULL
+                ORDER BY size_bytes DESC LIMIT 1) AS duration_ms,
+               COALESCE((SELECT position_ms FROM user_item_data u
+                  WHERE u.user_id = ?3 AND u.item_kind = 'episode' AND u.item_id = e.id), 0) AS position_ms,
+               COALESCE(
+                 (SELECT title FROM translations WHERE item_kind = 'series' AND item_id = s.id AND language = ?1),
+                 (SELECT title FROM translations WHERE item_kind = 'series' AND item_id = s.id AND language = ?2),
+                 s.parsed_title) AS series_title,
+               s.poster_path, s.backdrop_path
+             FROM episodes e JOIN series s ON s.id = e.series_id
+             WHERE e.missing_since IS NULL AND e.id IN (SELECT value FROM json_each(?4))",
+        )
+        .bind(&user.language)
+        .bind(&state.config.default_language)
+        .bind(user.id)
+        .bind(ids_of(PlayableKind::Episode))
+        .fetch_all(&state.db)
+        .await?;
+        for e in episodes {
+            cards.insert(
+                (PlayableKind::Episode, e.id),
+                HomeItem {
+                    kind: PlayableKind::Episode,
+                    id: e.id,
+                    title: e.series_title,
+                    subtitle: e.title,
+                    series_id: Some(e.series_id),
+                    season_number: Some(e.season_number),
+                    episode_number: Some(e.episode_number),
+                    overview: e.overview,
+                    image_path: e.still_path.or_else(|| e.backdrop_path.clone()),
+                    backdrop_path: e.backdrop_path,
+                    poster_path: e.poster_path,
+                    position_ms: e.position_ms,
+                    duration_ms: e.duration_ms,
+                },
+            );
+        }
+    }
+    items
+        .iter()
+        // The same item twice (cannot happen today) gets its card twice.
+        .map(|key| cards.get(key).cloned().ok_or(ApiError::NotFound))
+        .collect()
 }
 
-async fn movie_item(state: &AppState, user: &User, id: i64) -> ApiResult<HomeItem> {
-    let movie = library::load_movie_detail(state, user, id).await?;
-    Ok(HomeItem {
-        kind: PlayableKind::Movie,
-        id,
-        title: movie.title,
-        subtitle: None,
-        series_id: None,
-        season_number: None,
-        episode_number: None,
-        overview: movie.overview,
-        image_path: movie.backdrop_path.clone(),
-        backdrop_path: movie.backdrop_path,
-        poster_path: movie.poster_path,
-        position_ms: movie.position_ms,
-        duration_ms: movie.file.and_then(|f| f.media.and_then(|m| m.duration_ms)),
-    })
+#[derive(sqlx::FromRow)]
+struct MovieCard {
+    id: i64,
+    title: String,
+    overview: Option<String>,
+    poster_path: Option<String>,
+    backdrop_path: Option<String>,
+    position_ms: i64,
+    duration_ms: Option<i64>,
 }
 
-pub async fn episode_item(state: &AppState, user: &User, id: i64) -> ApiResult<HomeItem> {
-    let episode: EpisodeSummary = load_episode(state, user, id).await?;
-    let header = load_series_header(state, user, episode.series_id).await?;
-    Ok(HomeItem {
-        kind: PlayableKind::Episode,
-        id,
-        title: header.title,
-        subtitle: episode.title,
-        series_id: Some(episode.series_id),
-        season_number: Some(episode.season_number),
-        episode_number: Some(episode.episode_number),
-        overview: episode.overview,
-        image_path: episode.still_path.or_else(|| header.backdrop_path.clone()),
-        backdrop_path: header.backdrop_path,
-        poster_path: header.poster_path,
-        position_ms: episode.position_ms,
-        duration_ms: episode.duration_ms,
-    })
+#[derive(sqlx::FromRow)]
+struct EpisodeCard {
+    id: i64,
+    series_id: i64,
+    season_number: i64,
+    episode_number: i64,
+    title: Option<String>,
+    overview: Option<String>,
+    still_path: Option<String>,
+    duration_ms: Option<i64>,
+    position_ms: i64,
+    series_title: String,
+    poster_path: Option<String>,
+    backdrop_path: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -179,17 +278,14 @@ fn recent(sort: SortOrder) -> BrowseQuery {
     responses((status = 200, body = Home)))]
 pub async fn home(State(state): State<AppState>, current: CurrentDevice) -> ApiResult<Json<Home>> {
     let user = &current.user;
-    let mut continue_watching = Vec::new();
-    for (kind, id) in userdata::continue_watching(&state.db, user.id, 20).await? {
-        continue_watching.push(match kind {
-            PlayableKind::Movie => movie_item(&state, user, id).await?,
-            PlayableKind::Episode => episode_item(&state, user, id).await?,
-        });
-    }
-    let mut next_up = Vec::new();
-    for id in userdata::next_up(&state.db, user.id, 20).await? {
-        next_up.push(episode_item(&state, user, id).await?);
-    }
+    let watching = userdata::continue_watching(&state.db, user.id, 20).await?;
+    let continue_watching = item_cards(&state, user, &watching).await?;
+    let next: Vec<(PlayableKind, i64)> = userdata::next_up(&state.db, user.id, 20)
+        .await?
+        .into_iter()
+        .map(|id| (PlayableKind::Episode, id))
+        .collect();
+    let next_up = item_cards(&state, user, &next).await?;
     let recent_movies = library::query_movies(&state, user, &recent(SortOrder::Added), None)
         .await?
         .items;
@@ -213,12 +309,11 @@ pub async fn home(State(state): State<AppState>, current: CurrentDevice) -> ApiR
     };
 
     let hero = match continue_watching.first().or(next_up.first()) {
-        Some(item) => Some(match item.kind {
-            PlayableKind::Movie => movie_item(&state, user, item.id).await?,
-            PlayableKind::Episode => episode_item(&state, user, item.id).await?,
-        }),
+        Some(item) => Some(item.clone()),
         None => match recent_movies.iter().find(|m| m.backdrop_path.is_some()) {
-            Some(movie) => Some(movie_item(&state, user, movie.id).await?),
+            Some(movie) => item_cards(&state, user, &[(PlayableKind::Movie, movie.id)])
+                .await?
+                .pop(),
             None => None,
         },
     };

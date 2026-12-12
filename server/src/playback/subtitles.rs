@@ -76,6 +76,72 @@ pub async fn to_webvtt(
         cmd.args(["-map", &format!("0:{index}")]);
     }
     cmd.args(["-f", "webvtt", "-"]).kill_on_drop(true);
+    let out = run(&mut cmd, input).await?;
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Converts several embedded subtitles of a file to WebVTT in one read of it, one ffmpeg
+/// output per stream: the read is what takes minutes on a big file, and a file with six
+/// text tracks used to be read six times (D118). `work` holds the outputs meanwhile.
+/// Results come in the order of `streams`. If the single pass fails (one track ffmpeg
+/// can't convert fails them all), each track is converted on its own, so that a bad one
+/// doesn't take the others down.
+pub async fn embedded_to_webvtt(
+    ffmpeg: &Path,
+    input: &Path,
+    streams: &[i64],
+    work: &Path,
+) -> Vec<anyhow::Result<String>> {
+    if streams.len() > 1 {
+        match all_in_one_pass(ffmpeg, input, streams, work).await {
+            Ok(vtts) => return vtts.into_iter().map(Ok).collect(),
+            Err(err) => tracing::warn!(
+                input = %input.display(),
+                error = %format!("{err:#}"),
+                "subtitles in one pass failed, converting them one by one"
+            ),
+        }
+    }
+    let mut out = Vec::with_capacity(streams.len());
+    for &index in streams {
+        out.push(to_webvtt(ffmpeg, input, Some(index)).await);
+    }
+    out
+}
+
+async fn all_in_one_pass(
+    ffmpeg: &Path,
+    input: &Path,
+    streams: &[i64],
+    work: &Path,
+) -> anyhow::Result<Vec<String>> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = work.join(format!(".subtitles-{}-{n}", std::process::id()));
+    tokio::fs::create_dir_all(&dir).await?;
+    let result = async {
+        let mut cmd = Command::new(ffmpeg);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"])
+            .arg(input);
+        for index in streams {
+            cmd.args(["-map", &format!("0:{index}"), "-f", "webvtt"])
+                .arg(dir.join(format!("{index}.vtt")));
+        }
+        run(cmd.kill_on_drop(true), input).await?;
+        let mut vtts = Vec::with_capacity(streams.len());
+        for index in streams {
+            let bytes = tokio::fs::read(dir.join(format!("{index}.vtt"))).await?;
+            vtts.push(String::from_utf8_lossy(&bytes).into_owned());
+        }
+        anyhow::Ok(vtts)
+    }
+    .await;
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    result
+}
+
+/// Runs a conversion of `input`, with time for ffmpeg to read the whole file.
+async fn run(cmd: &mut Command, input: &Path) -> anyhow::Result<std::process::Output> {
     // Embedded subtitles mean reading the whole file: allow time, more for a big one.
     let gigabytes = tokio::fs::metadata(input)
         .await
@@ -88,7 +154,7 @@ pub async fn to_webvtt(
         "ffmpeg: {}",
         String::from_utf8_lossy(&out.stderr).trim()
     );
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(out)
 }
 
 fn parse_timestamp(ts: &str) -> Option<i64> {

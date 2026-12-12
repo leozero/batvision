@@ -18,7 +18,7 @@ use crate::{
     auth::Platform,
     db::now,
     error::{ApiError, ApiResult},
-    library::media_info::{self, TrackKind},
+    library::media_info::TrackKind,
     playback::signing::Grant,
     userdata::PlayableKind,
 };
@@ -385,36 +385,78 @@ pub fn encoders(state: &AppState) -> Encoders {
         .unwrap_or_default()
 }
 
+/// The default version (the largest file, D102) of each item, with its video codec: a
+/// variant is shared by every user and device downloading the item, whatever version
+/// each one streams. Left out: items whose default file hasn't been analyzed (or has no
+/// video stream). One query for any number of items (D117).
+async fn default_videos(
+    state: &AppState,
+    items: &[(PlayableKind, i64)],
+) -> ApiResult<HashMap<(PlayableKind, i64), (i64, String)>> {
+    let ids_of = |kind: PlayableKind| {
+        let ids: Vec<i64> = items
+            .iter()
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, id)| *id)
+            .collect();
+        serde_json::to_string(&ids).expect("serializable")
+    };
+    // Largest first: the first row of an item is its default file.
+    let rows: Vec<(String, i64, i64, Option<String>)> = sqlx::query_as(
+        "SELECT item_kind, item_id, id, video_codec FROM media_files
+         WHERE missing_since IS NULL AND (
+           (item_kind = 'movie' AND item_id IN (SELECT value FROM json_each(?1)))
+           OR (item_kind = 'episode' AND item_id IN (SELECT value FROM json_each(?2))))
+         ORDER BY size_bytes DESC, id",
+    )
+    .bind(ids_of(PlayableKind::Movie))
+    .bind(ids_of(PlayableKind::Episode))
+    .fetch_all(&state.db)
+    .await?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = HashMap::new();
+    for (kind, item_id, id, codec) in rows {
+        let kind = if kind == "movie" {
+            PlayableKind::Movie
+        } else {
+            PlayableKind::Episode
+        };
+        if seen.insert((kind, item_id))
+            && let Some(codec) = codec
+        {
+            out.insert((kind, item_id), (id, codec));
+        }
+    }
+    Ok(out)
+}
+
+fn variant_key_of(
+    item: &ExpectedItem,
+    default_video: Option<&(i64, String)>,
+    device_av1: bool,
+    encoders: &Encoders,
+) -> Option<VariantKey> {
+    let (media_file_id, source_codec) = default_video?;
+    let plan = encode::video_plan(item.profile, source_codec, device_av1, encoders);
+    Some(VariantKey {
+        media_file_id: *media_file_id,
+        profile: item.profile,
+        codec: encode::codec_label(plan, source_codec),
+    })
+}
+
 async fn variant_key(
     state: &AppState,
     item: &ExpectedItem,
     device_av1: bool,
 ) -> ApiResult<Option<VariantKey>> {
-    // Always the default version, the largest file (D102): a variant is shared by every
-    // user and device downloading the item, whatever version each one streams.
-    let row: Option<(i64, Option<String>)> = sqlx::query_as(
-        "SELECT id, probe_json FROM media_files WHERE item_kind = ? AND item_id = ? AND missing_since IS NULL
-         ORDER BY size_bytes DESC LIMIT 1",
-    )
-    .bind(item.kind.as_str())
-    .bind(item.id)
-    .fetch_optional(&state.db)
-    .await?;
-    let Some((media_file_id, Some(probe))) = row else {
-        return Ok(None);
-    };
-    let Ok(info) = media_info::parse(&probe) else {
-        return Ok(None);
-    };
-    let Some(video) = info.video.as_ref() else {
-        return Ok(None);
-    };
-    let plan = encode::video_plan(item.profile, &video.codec, device_av1, &encoders(state));
-    Ok(Some(VariantKey {
-        media_file_id,
-        profile: item.profile,
-        codec: encode::codec_label(plan, &video.codec),
-    }))
+    let videos = default_videos(state, &[(item.kind, item.id)]).await?;
+    Ok(variant_key_of(
+        item,
+        videos.get(&(item.kind, item.id)),
+        device_av1,
+        &encoders(state),
+    ))
 }
 
 /// The device's expected set, with the download state of each item.
@@ -470,47 +512,91 @@ pub async fn plan_for_device(
     .map(|(k, id, p, size)| ((k, id), (p, size)))
     .collect();
 
+    // What each item needs, read for all of them at once: the plan of a device holding
+    // hundreds of items made several queries per item (D117).
+    let keys: Vec<(PlayableKind, i64)> = expected.iter().map(|i| (i.kind, i.id)).collect();
+    let ids_of = |kind: PlayableKind| {
+        let ids: Vec<i64> = keys
+            .iter()
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, id)| *id)
+            .collect();
+        serde_json::to_string(&ids).expect("serializable")
+    };
+    // Audio choices made while watching a movie, or an episode of the series.
+    let mut chosen_audio: HashMap<(PlayableKind, i64), Option<String>> = HashMap::new();
+    for (kind, sql) in [
+        (
+            PlayableKind::Movie,
+            "SELECT movie_id, audio_language FROM movie_track_preferences
+             WHERE user_id = ? AND movie_id IN (SELECT value FROM json_each(?))",
+        ),
+        (
+            PlayableKind::Episode,
+            "SELECT e.id, p.audio_language FROM series_track_preferences p
+             JOIN episodes e ON e.series_id = p.series_id
+             WHERE p.user_id = ? AND e.id IN (SELECT value FROM json_each(?))",
+        ),
+    ] {
+        let rows: Vec<(i64, Option<String>)> = sqlx::query_as(sql)
+            .bind(user.id)
+            .bind(ids_of(kind))
+            .fetch_all(&state.db)
+            .await?;
+        chosen_audio.extend(rows.into_iter().map(|(id, l)| ((kind, id), l)));
+    }
+    let originals = crate::playback::original_languages(&state.db, &keys).await?;
+    let cards = crate::routes::home::item_cards(state, user, &keys).await?;
+    let videos = default_videos(state, &keys).await?;
+    let encoders = encoders(state);
+
+    #[derive(sqlx::FromRow)]
+    struct V {
+        id: i64,
+        media_file_id: i64,
+        profile: Profile,
+        codec: String,
+        status: String,
+        progress: f64,
+        size_bytes: Option<i64>,
+        subtitles_json: Option<String>,
+        error: Option<String>,
+        created_at: i64,
+        confirmed: Option<i64>,
+    }
+    let media_file_ids: Vec<i64> = videos.values().map(|(id, _)| *id).collect();
+    let variants: HashMap<(i64, Profile, String), V> = sqlx::query_as::<_, V>(
+        "SELECT v.id, v.media_file_id, v.profile, v.codec, v.status, v.progress, v.size_bytes,
+           v.subtitles_json, v.error, v.created_at,
+           (SELECT confirmed_at FROM variant_requests r WHERE r.variant_id = v.id AND r.device_id = ?2)
+             AS confirmed
+         FROM variants v
+         WHERE v.media_file_id IN (SELECT value FROM json_each(?1)) AND v.audio_index IS NULL",
+    )
+    .bind(serde_json::to_string(&media_file_ids).expect("serializable"))
+    .bind(device_id)
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .map(|v| ((v.media_file_id, v.profile, v.codec.clone()), v))
+    .collect();
+
     let mut items = Vec::with_capacity(expected.len());
-    for mut item in expected {
+    for (mut item, card) in expected.into_iter().zip(cards) {
+        let key = (item.kind, item.id);
         // Every audio track is in the file (D40): the language says which one the device
         // plays first.
         if item.audio_language.is_none() {
             // A choice made while watching it (or its series) comes first.
-            item.audio_language = match item.kind {
-                crate::userdata::PlayableKind::Movie => {
-                    sqlx::query_scalar(
-                        "SELECT audio_language FROM movie_track_preferences
-                         WHERE user_id = ? AND movie_id = ?",
-                    )
-                    .bind(user.id)
-                    .bind(item.id)
-                    .fetch_optional(&state.db)
-                    .await?
-                }
-                crate::userdata::PlayableKind::Episode => {
-                    sqlx::query_scalar(
-                        "SELECT p.audio_language FROM series_track_preferences p
-                         JOIN episodes e ON e.series_id = p.series_id
-                         WHERE p.user_id = ? AND e.id = ?",
-                    )
-                    .bind(user.id)
-                    .bind(item.id)
-                    .fetch_optional(&state.db)
-                    .await?
-                }
-            }
-            .flatten();
+            item.audio_language = chosen_audio.get(&key).cloned().flatten();
         }
         if item.audio_language.is_none() {
-            let original =
-                crate::playback::original_language(&state.db, item.kind, item.id).await?;
             item.audio_language = prefs
-                .general(original)
+                .general(originals.get(&key).cloned())
                 .audio_languages()
                 .first()
                 .map(|l| (*l).to_owned());
         }
-        let card = crate::routes::home::item_card(state, user, item.kind, item.id).await?;
         let mut out = PlanItem {
             title: card.title,
             episode_title: card.subtitle,
@@ -539,39 +625,15 @@ pub async fn plan_for_device(
             items.push(out);
             continue;
         }
-        if let Some(key) = variant_key(state, &out.item, av1).await? {
-            #[derive(sqlx::FromRow)]
-            struct V {
-                id: i64,
-                status: String,
-                progress: f64,
-                size_bytes: Option<i64>,
-                subtitles_json: Option<String>,
-                error: Option<String>,
-                created_at: i64,
-                confirmed: Option<i64>,
-            }
-            let variant: Option<V> = sqlx::query_as(
-                "SELECT v.id, v.status, v.progress, v.size_bytes, v.subtitles_json, v.error, v.created_at,
-                   (SELECT confirmed_at FROM variant_requests r WHERE r.variant_id = v.id AND r.device_id = ?4)
-                     AS confirmed
-                 FROM variants v WHERE v.media_file_id = ?1 AND v.profile = ?2 AND v.codec = ?3
-                   AND v.audio_index IS NULL",
-            )
-            .bind(key.media_file_id)
-            .bind(key.profile)
-            .bind(&key.codec)
-            .bind(device_id)
-            .fetch_optional(&state.db)
-            .await?;
-            match variant {
+        if let Some(key) = variant_key_of(&out.item, videos.get(&key), av1, &encoders) {
+            match variants.get(&(key.media_file_id, key.profile, key.codec)) {
                 None => out.status = DownloadStatus::NotRequested,
                 Some(v) => {
                     out.variant_id = Some(v.id);
                     out.content_id = Some(format!("{}-{}", v.id, v.created_at));
                     out.progress = v.progress;
                     out.size_bytes = v.size_bytes;
-                    out.error = v.error;
+                    out.error = v.error.clone();
                     out.status = match (v.status.as_str(), v.confirmed) {
                         (_, Some(_)) => DownloadStatus::Downloaded,
                         ("queued", _) => DownloadStatus::Queued,

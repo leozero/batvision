@@ -8,8 +8,7 @@ use utoipa::ToSchema;
 use crate::{
     db::{Db, now},
     error::{ApiError, ApiResult},
-    library::media_info::{self, MediaInfo},
-    playback::normalize_language,
+    library::media_info::ProbeFacts,
 };
 
 /// One file of a movie or episode.
@@ -34,6 +33,33 @@ pub struct Version {
     pub selected: bool,
 }
 
+/// SQL subquery for a column (`mf.id`, `mf.duration_ms`…) of the file a user plays for an
+/// item (`kind`, `id` and `user` are SQL expressions): their choice if it is still there,
+/// else the largest one. Shared by `file_for` and the queries that read many items at once.
+// The choice is joined rather than looked up in ORDER BY: the SQLite bundled with sqlx
+// can't resolve an outer column (`m.id`) in a subquery of an ORDER BY.
+macro_rules! played_file_sql {
+    ($column:literal, $kind:literal, $id:literal, $user:literal) => {
+        concat!(
+            "(SELECT ",
+            $column,
+            " FROM media_files mf
+              LEFT JOIN version_choices c ON c.user_id = ",
+            $user,
+            " AND c.item_kind = mf.item_kind
+                AND c.item_id = mf.item_id AND c.media_file_id = mf.id
+              WHERE mf.item_kind = ",
+            $kind,
+            " AND mf.item_id = ",
+            $id,
+            " AND mf.missing_since IS NULL
+              ORDER BY c.media_file_id IS NOT NULL DESC, mf.size_bytes DESC, mf.id
+              LIMIT 1)"
+        )
+    };
+}
+pub(crate) use played_file_sql;
+
 /// The file `user_id` plays for an item: their choice if it is still there, else the
 /// largest one. Without a user: the largest one.
 pub async fn file_for(
@@ -42,28 +68,36 @@ pub async fn file_for(
     kind: &str,
     item_id: i64,
 ) -> sqlx::Result<Option<i64>> {
-    sqlx::query_scalar(
-        "SELECT mf.id FROM media_files mf
-         WHERE mf.item_kind = ?1 AND mf.item_id = ?2 AND mf.missing_since IS NULL
-         ORDER BY COALESCE(mf.id = (SELECT c.media_file_id FROM version_choices c
-             WHERE c.user_id = ?3 AND c.item_kind = ?1 AND c.item_id = ?2), 0) DESC,
-           mf.size_bytes DESC, mf.id
-         LIMIT 1",
-    )
+    sqlx::query_scalar(concat!(
+        "SELECT ",
+        played_file_sql!("mf.id", "?1", "?2", "?3")
+    ))
     .bind(kind)
     .bind(item_id)
     .bind(user_id)
-    .fetch_optional(db)
+    .fetch_one(db)
     .await
 }
 
-/// A `media_files` row: id, path, size, duration, probe.
-type FileRow = (i64, String, i64, Option<i64>, Option<String>);
+#[derive(sqlx::FromRow)]
+struct FileRow {
+    id: i64,
+    path: String,
+    size_bytes: i64,
+    duration_ms: Option<i64>,
+    video_codec: Option<String>,
+    width: Option<i64>,
+    height: Option<i64>,
+    hdr: bool,
+    audio_languages: Option<String>,
+}
 
-/// The versions of an item, largest first.
+/// The versions of an item, largest first. From the facts kept in columns, not the
+/// ffprobe JSON: every movie and episode page lists them (D117).
 pub async fn list(db: &Db, user_id: i64, kind: &str, item_id: i64) -> sqlx::Result<Vec<Version>> {
     let rows: Vec<FileRow> = sqlx::query_as(
-        "SELECT id, path, size_bytes, duration_ms, probe_json FROM media_files
+        "SELECT id, path, size_bytes, duration_ms, video_codec, width, height, hdr, audio_languages
+         FROM media_files
          WHERE item_kind = ? AND item_id = ? AND missing_since IS NULL
          ORDER BY size_bytes DESC, id",
     )
@@ -75,16 +109,23 @@ pub async fn list(db: &Db, user_id: i64, kind: &str, item_id: i64) -> sqlx::Resu
     Ok(rows
         .into_iter()
         .enumerate()
-        .map(|(i, (id, path, size_bytes, duration_ms, probe))| {
-            let info = probe.and_then(|json| media_info::parse(&json).ok());
+        .map(|(i, row)| {
+            let facts = ProbeFacts::from_columns(
+                row.duration_ms,
+                row.video_codec,
+                row.width,
+                row.height,
+                row.hdr,
+                row.audio_languages.as_deref(),
+            );
             describe(
-                id,
-                &path,
-                size_bytes,
-                duration_ms,
-                info.as_ref(),
+                row.id,
+                &row.path,
+                row.size_bytes,
+                row.duration_ms,
+                facts.as_ref(),
                 i == 0,
-                selected == Some(id),
+                selected == Some(row.id),
             )
         })
         .collect())
@@ -146,45 +187,37 @@ fn describe(
     path: &str,
     size_bytes: i64,
     duration_ms: Option<i64>,
-    info: Option<&MediaInfo>,
+    facts: Option<&ProbeFacts>,
     default: bool,
     selected: bool,
 ) -> Version {
     let file_name = path.rsplit('/').next().unwrap_or(path).to_owned();
-    let video = info.and_then(|i| i.video.as_ref());
-    let mut audio_languages: Vec<String> = Vec::new();
-    for track in info.map(|i| i.audio.as_slice()).unwrap_or_default() {
-        if let Some(language) = track.language.as_deref().and_then(normalize_language)
-            && !audio_languages.contains(&language)
-        {
-            audio_languages.push(language);
-        }
-    }
-    let label = match video {
-        Some(v) => {
+    let codec = facts.and_then(|f| f.video_codec.as_deref());
+    let label = match (facts, codec) {
+        (Some(f), Some(codec)) => {
             let mut parts = Vec::new();
-            if let Some(resolution) = resolution_label(v.width, v.height) {
+            if let Some(resolution) = resolution_label(f.width, f.height) {
                 parts.push(resolution);
             }
-            if v.hdr {
+            if f.hdr {
                 parts.push("HDR".to_owned());
             }
-            parts.push(codec_name(&v.codec));
+            parts.push(codec_name(codec));
             parts.join(" · ")
         }
-        None => file_name.clone(),
+        _ => file_name.clone(),
     };
     Version {
         id,
         label,
         file_name,
         size_bytes,
-        duration_ms: duration_ms.or_else(|| info.and_then(|i| i.duration_ms)),
-        width: video.and_then(|v| v.width),
-        height: video.and_then(|v| v.height),
-        video_codec: video.map(|v| v.codec.clone()),
-        hdr: video.is_some_and(|v| v.hdr),
-        audio_languages,
+        duration_ms: duration_ms.or_else(|| facts.and_then(|f| f.duration_ms)),
+        width: facts.and_then(|f| f.width),
+        height: facts.and_then(|f| f.height),
+        video_codec: codec.map(str::to_owned),
+        hdr: facts.is_some_and(|f| f.hdr),
+        audio_languages: facts.map(|f| f.audio_languages.clone()).unwrap_or_default(),
         default,
         selected,
     }
@@ -229,7 +262,7 @@ fn codec_name(codec: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::media_info::{AudioTrack, TrackKind, VideoStream};
+    use crate::library::media_info::{AudioTrack, MediaInfo, TrackKind, VideoStream};
 
     #[test]
     fn resolution_from_width_first() {
@@ -288,7 +321,7 @@ mod tests {
             "Movies/Heat (1995)/Heat 4K.mkv",
             10,
             None,
-            Some(&info),
+            Some(&ProbeFacts::of(Some(&info))),
             true,
             false,
         );

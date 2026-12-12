@@ -12,7 +12,7 @@ use tokio::{process::Command, sync::Semaphore, task::JoinSet};
 use utoipa::ToSchema;
 
 use super::{
-    media_info,
+    media_info::ProbeFacts,
     naming::{self, DetectedMovie, DetectedSeries},
 };
 use crate::playback::subtitles;
@@ -331,6 +331,17 @@ async fn upsert_file(
                OR media_files.modified_at != excluded.modified_at THEN NULL ELSE media_files.probe_error END,
            duration_ms = CASE WHEN media_files.size_bytes != excluded.size_bytes
                OR media_files.modified_at != excluded.modified_at THEN NULL ELSE media_files.duration_ms END,
+           -- The facts read from the probe go with it (D117).
+           video_codec = CASE WHEN media_files.size_bytes != excluded.size_bytes
+               OR media_files.modified_at != excluded.modified_at THEN NULL ELSE media_files.video_codec END,
+           width = CASE WHEN media_files.size_bytes != excluded.size_bytes
+               OR media_files.modified_at != excluded.modified_at THEN NULL ELSE media_files.width END,
+           height = CASE WHEN media_files.size_bytes != excluded.size_bytes
+               OR media_files.modified_at != excluded.modified_at THEN NULL ELSE media_files.height END,
+           hdr = CASE WHEN media_files.size_bytes != excluded.size_bytes
+               OR media_files.modified_at != excluded.modified_at THEN 0 ELSE media_files.hdr END,
+           audio_languages = CASE WHEN media_files.size_bytes != excluded.size_bytes
+               OR media_files.modified_at != excluded.modified_at THEN NULL ELSE media_files.audio_languages END,
            size_bytes = excluded.size_bytes,
            modified_at = excluded.modified_at
          RETURNING id",
@@ -693,19 +704,64 @@ async fn probe_new_files(
 }
 
 /// Saves a file's ffprobe analysis with what is read from it on every play (its duration:
-/// without it, nothing is ever marked played). The scan and a play before the scan got to
-/// the file both go through here.
+/// without it, nothing is ever marked played) and on the library pages (D117). The scan and
+/// a play before the scan got to the file both go through here.
 pub async fn store_probe(db: &crate::db::Db, media_file_id: i64, json: &str) -> sqlx::Result<()> {
-    let duration = media_info::parse(json).ok().and_then(|i| i.duration_ms);
+    let facts = ProbeFacts::from_probe(json);
+    sqlx::query("UPDATE media_files SET probe_json = ?, probe_error = NULL WHERE id = ?")
+        .bind(json)
+        .bind(media_file_id)
+        .execute(db)
+        .await?;
+    store_facts(db, media_file_id, &facts).await
+}
+
+async fn store_facts<'e>(
+    db: impl sqlx::SqliteExecutor<'e>,
+    media_file_id: i64,
+    facts: &ProbeFacts,
+) -> sqlx::Result<()> {
     sqlx::query(
-        "UPDATE media_files SET probe_json = ?, duration_ms = ?, probe_error = NULL WHERE id = ?",
+        "UPDATE media_files SET duration_ms = ?, video_codec = ?, width = ?, height = ?, hdr = ?,
+           audio_languages = ?
+         WHERE id = ?",
     )
-    .bind(json)
-    .bind(duration)
+    .bind(facts.duration_ms)
+    .bind(&facts.video_codec)
+    .bind(facts.width)
+    .bind(facts.height)
+    .bind(facts.hdr)
+    .bind(facts.audio_languages_json())
     .bind(media_file_id)
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Extracts the facts of files analyzed before they had columns (D117). Run at startup,
+/// before requests are served: until then their versions would read as unanalyzed.
+/// Returns how many files it went through.
+pub async fn backfill_probe_facts(db: &crate::db::Db) -> sqlx::Result<usize> {
+    let mut done = 0;
+    loop {
+        // In batches: a library of thousands of files doesn't hold its JSON in memory at
+        // once. Every file of a batch leaves the selection, a JSON that can't be read too.
+        let batch: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT id, probe_json FROM media_files
+             WHERE probe_json IS NOT NULL AND audio_languages IS NULL LIMIT 200",
+        )
+        .fetch_all(db)
+        .await?;
+        if batch.is_empty() {
+            return Ok(done);
+        }
+        let mut tx = db.begin().await?;
+        for (id, json) in &batch {
+            store_facts(&mut *tx, *id, &ProbeFacts::from_probe(json)).await?;
+        }
+        tx.commit().await?;
+        done += batch.len();
+    }
 }
 
 async fn scan_library(state: &AppState, library_id: i64) -> anyhow::Result<ScanReport> {

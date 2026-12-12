@@ -218,9 +218,103 @@ pub fn parse(probe_json: &str) -> anyhow::Result<MediaInfo> {
     Ok(info)
 }
 
+/// What the library pages and the download plan read from a file's analysis, kept in
+/// `media_files` columns: parsing a whole ffprobe JSON per file on every request was most
+/// of their time (D117).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProbeFacts {
+    pub duration_ms: Option<i64>,
+    /// Set when the file has a video stream (cover art aside).
+    pub video_codec: Option<String>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub hdr: bool,
+    /// Languages of the audio tracks (ISO 639-2, normalized), without repeats.
+    pub audio_languages: Vec<String>,
+}
+
+impl ProbeFacts {
+    /// The facts of a file whose ffprobe JSON can't be read are those of a file without
+    /// streams, as when the JSON itself was read on every request.
+    pub fn from_probe(probe_json: &str) -> Self {
+        Self::of(parse(probe_json).ok().as_ref())
+    }
+
+    pub fn of(info: Option<&MediaInfo>) -> Self {
+        let video = info.and_then(|i| i.video.as_ref());
+        let mut audio_languages: Vec<String> = Vec::new();
+        for track in info.map(|i| i.audio.as_slice()).unwrap_or_default() {
+            if let Some(language) = track
+                .language
+                .as_deref()
+                .and_then(crate::playback::normalize_language)
+                && !audio_languages.contains(&language)
+            {
+                audio_languages.push(language);
+            }
+        }
+        Self {
+            duration_ms: info.and_then(|i| i.duration_ms),
+            video_codec: video.map(|v| v.codec.clone()),
+            width: video.and_then(|v| v.width),
+            height: video.and_then(|v| v.height),
+            hdr: video.is_some_and(|v| v.hdr),
+            audio_languages,
+        }
+    }
+
+    /// From the `media_files` columns; `None` until the file has been analyzed.
+    pub fn from_columns(
+        duration_ms: Option<i64>,
+        video_codec: Option<String>,
+        width: Option<i64>,
+        height: Option<i64>,
+        hdr: bool,
+        audio_languages: Option<&str>,
+    ) -> Option<Self> {
+        Some(Self {
+            audio_languages: serde_json::from_str(audio_languages?).unwrap_or_default(),
+            duration_ms,
+            video_codec,
+            width,
+            height,
+            hdr,
+        })
+    }
+
+    /// `audio_languages` as stored: a JSON array.
+    pub fn audio_languages_json(&self) -> String {
+        serde_json::to_string(&self.audio_languages).expect("serializable")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn facts_of_a_probe() {
+        let facts = ProbeFacts::from_probe(SAMPLE);
+        assert_eq!(facts.duration_ms, Some(5_400_250));
+        assert_eq!(facts.video_codec.as_deref(), Some("hevc"));
+        assert_eq!((facts.width, facts.height), (Some(3840), Some(2160)));
+        assert!(facts.hdr);
+        assert_eq!(facts.audio_languages, ["fre", "eng"]);
+        let stored = ProbeFacts::from_columns(
+            facts.duration_ms,
+            facts.video_codec.clone(),
+            facts.width,
+            facts.height,
+            facts.hdr,
+            Some(&facts.audio_languages_json()),
+        );
+        assert_eq!(stored, Some(facts));
+        assert_eq!(ProbeFacts::from_probe("not json"), ProbeFacts::default());
+        assert_eq!(
+            ProbeFacts::from_columns(None, None, None, None, false, None),
+            None
+        );
+    }
 
     const SAMPLE: &str = r#"{
       "streams": [
