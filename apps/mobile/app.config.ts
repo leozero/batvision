@@ -23,6 +23,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       "./plugins/withReleaseSigning",
       "./plugins/withDisplayMetrics",
       "./plugins/withTv",
+      "./plugins/withGamepad",
     ],
   };
 };

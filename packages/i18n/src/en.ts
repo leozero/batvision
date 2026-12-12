@@ -233,6 +233,17 @@ export const en: Shape<typeof fr> = {
       low: "Low",
       sos: "SOS",
     },
+    output: {
+      title: "Sound output",
+      auto: "Automatic",
+      speaker: "Speaker",
+      wired: "Wired headphones",
+      bluetooth: "Bluetooth",
+      usb: "USB",
+      hdmi: "HDMI",
+      dock: "Dock",
+      absent: "Not connected: the sound goes where Android sends it",
+    },
     kind: {
       commentary: "Commentary",
       forced: "Forced",

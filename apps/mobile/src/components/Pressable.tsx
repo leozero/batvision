@@ -1,5 +1,10 @@
 import { type ComponentProps, createContext, useContext, useState } from "react";
-import { Pressable as NativePressable, type StyleProp, type ViewStyle } from "react-native";
+import {
+  Pressable as NativePressable,
+  Platform,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import { COLORS } from "../lib/colors";
 import { IS_TV } from "../lib/tv";
 
@@ -33,12 +38,17 @@ export function useFocusRing(): ViewStyle | null {
 }
 
 /**
- * React Native's Pressable, which on a TV shows which element the remote is on. Phones and
- * tablets get the plain one.
+ * Android only gives an element focus while it is driven by keys (a remote, a gamepad, a
+ * keyboard, D125): a touch takes it away. Its ring shows there; iOS gets the plain Pressable.
+ */
+const RINGS = IS_TV || Platform.OS === "android";
+
+/**
+ * React Native's Pressable, which shows which element the remote or the gamepad is on.
  */
 export function Pressable({ style, onFocus, onBlur, ringOnChild, children, ...props }: Props) {
   const [focused, setFocused] = useState(false);
-  if (!IS_TV)
+  if (!RINGS)
     return (
       <NativePressable style={style} onFocus={onFocus} onBlur={onBlur} {...props}>
         {children}

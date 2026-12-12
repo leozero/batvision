@@ -26,7 +26,20 @@ export interface SyncState {
   items: SyncItem[];
 }
 
-type Events = { onState(state: SyncState): void };
+/** An output the video's sound can go to (Android, D126), known by its kind and name. */
+export interface AudioOutput {
+  id: string;
+  kind: "speaker" | "wired" | "bluetooth" | "usb" | "hdmi" | "dock";
+  name: string;
+}
+
+export interface AudioOutputs {
+  outputs: AudioOutput[];
+  /** The chosen output's id, connected or not; null: the system's choice. */
+  choice: string | null;
+}
+
+type Events = { onState(state: SyncState): void; onAudioOutputs(outputs: AudioOutputs): void };
 
 declare class BatvisionSyncModule extends NativeModule<Events> {
   getSession(): { server: string | null; token: string | null; deviceId: number | null };
@@ -43,6 +56,10 @@ declare class BatvisionSyncModule extends NativeModule<Events> {
   deviceInfo(): { model: string; manufacturer: string; av1: boolean };
   /** What this phone decodes, for the server's playback decision. */
   capabilities(): Schemas["Capabilities"];
+  /** Android only. */
+  audioOutputs(): AudioOutputs;
+  /** Android only: the output every player uses while it is connected; null: the system's. */
+  setAudioOutput(id: string | null): void;
 }
 
 /** The download engine and the session it uses (Kotlin, `android/`). */

@@ -13,7 +13,13 @@ android {
   }
 }
 
+// The player's ExoPlayer, given by react-native-video's plugin API (D126): both come with
+// react-native-video at run time, in the version it picked.
+def media3Version = rootProject.ext.has("media3Version") ? rootProject.ext.get("media3Version") : "1.8.0"
+
 dependencies {
+  compileOnly project(":react-native-video")
+  compileOnly "androidx.media3:media3-exoplayer:$media3Version"
   implementation "androidx.work:work-runtime-ktx:2.10.5"
   implementation "com.squareup.okhttp3:okhttp:4.12.0"
   testImplementation "junit:junit:4.13.2"
