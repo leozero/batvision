@@ -60,7 +60,7 @@ class Api(private val server: String, private val token: String) {
   fun plan(av1: Boolean): Plan {
     val o = JSONObject(send("POST", "/api/downloads/plan", JSONObject().put("av1", av1)))
     val items = o.getJSONArray("items")
-    return Plan(o.getJSONObject("settings"), (0 until items.length()).map { parseEntry(items.getJSONObject(it)) })
+    return Plan(o.getJSONObject("settings"), (0 until items.length()).mapNotNull { parseEntry(items.getJSONObject(it)) })
   }
 
   fun request(kind: String, id: Long) {
@@ -113,7 +113,12 @@ class Api(private val server: String, private val token: String) {
     private fun JSONObject.long(name: String): Long? = if (!has(name) || isNull(name)) null else getLong(name)
     private fun JSONObject.int(name: String): Int? = if (!has(name) || isNull(name)) null else getInt(name)
 
-    fun parseEntry(o: JSONObject): PlanEntry {
+    /** The kinds this engine downloads; a newer server may list others. */
+    private val KINDS = setOf("movie", "episode")
+
+    /** One plan item, or `null` for a kind this version doesn't know: skipped, not failed. */
+    fun parseEntry(o: JSONObject): PlanEntry? {
+      if (o.optString("kind") !in KINDS) return null
       val subs = o.optJSONArray("subtitles") ?: JSONArray()
       return PlanEntry(
         kind = o.getString("kind"),

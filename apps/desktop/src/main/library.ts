@@ -47,7 +47,13 @@ export class Library {
     this.load();
   }
 
-  private load() {
+  /** The manifest is there: the folder (and the disk holding it) is. */
+  present() {
+    return existsSync(join(this.folder, MANIFEST));
+  }
+
+  /** Reads the manifest again: the disk holding the folder is back. */
+  load() {
     const data = readJson<{ owner?: string | null; items: StoredItem[] }>(
       join(this.folder, MANIFEST),
       { items: [] },
@@ -149,10 +155,9 @@ export class Library {
   /** Moves every item and the manifest to another folder. */
   moveTo(target: string) {
     mkdirSync(target, { recursive: true });
-    for (const name of [
-      ...readdirSync(this.folder).filter((n) => /^(movie|episode)-\d+$/.test(n)),
-      MANIFEST,
-    ]) {
+    // The folder may be gone (a disk that isn't there, D113): nothing to move then.
+    const names = existsSync(this.folder) ? readdirSync(this.folder) : [];
+    for (const name of [...names.filter((n) => /^(movie|episode)-\d+$/.test(n)), MANIFEST]) {
       const from = join(this.folder, name);
       if (!existsSync(from)) continue;
       cpSync(from, join(target, name), { recursive: true });

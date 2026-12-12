@@ -23,6 +23,27 @@ const SYNC_WAITING_MS = Number(process.env.BATVISION_SYNC_WAITING_MS) || 60_000;
 const META_IMAGE_SIZE = { poster: "w342", backdrop: "w1280", still: "w500" } as const;
 /** Free space a download leaves on the disk: the default folder is on the system disk. */
 const DISK_RESERVE_BYTES = 2_000_000_000;
+/**
+ * A downloaded item the player opened or reported on within this window is not deleted
+ * (D114). The player doesn't say when it closes, and a paused one sends nothing: the
+ * window is long, and the deletion only waits for a later sync.
+ */
+const PLAYING_HOLD_MS = 3 * 3600_000;
+/** How often a missing downloads folder is looked for again (D113). */
+const FOLDER_CHECK_MS = 10_000;
+
+/**
+ * The server refused these records (4xx): sending them again can't succeed. Not 401
+ * (signed out), 403, 408 or 429, which say nothing about the records (D115).
+ */
+function refused(e: unknown) {
+  return (
+    e instanceof HttpError &&
+    e.status >= 400 &&
+    e.status < 500 &&
+    ![401, 403, 408, 429].includes(e.status)
+  );
+}
 
 /** The disk can't hold the rest of the file and the reserve. */
 export class NoSpace extends Error {
@@ -98,6 +119,11 @@ export class Engine extends EventEmitter {
   private lastEmit = 0;
   /** The library was checked to belong to the signed-in account on this server. */
   private ownerChecked = false;
+  /** Unix ms of the last sign the player uses a downloaded item, by key (D114). */
+  private playing = new Map<string, number>();
+  /** The downloads folder held a library and is gone (D113). */
+  private missing = false;
+  private folderTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private config: Config,
@@ -129,6 +155,7 @@ export class Engine extends EventEmitter {
       lastSyncAt: this.lastSyncAt,
       lastError: this.lastError,
       folder: this.library.folder,
+      folderMissing: this.missing,
       usedBytes: [...records.values()].reduce((n, r) => n + r.sizeBytes, 0),
       quotaBytes: this.quota,
       items,
@@ -214,6 +241,11 @@ export class Engine extends EventEmitter {
 
   stop() {
     if (this.timer) clearTimeout(this.timer);
+    if (this.folderTimer) clearInterval(this.folderTimer);
+    this.folderTimer = null;
+    // Pending progress is saved in the config: sent at the next start.
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = null;
     this.abort?.abort();
   }
 
@@ -247,7 +279,8 @@ export class Engine extends EventEmitter {
       // The download loop stops and lets go of the partial file.
       await this.loop;
     }
-    this.library.remove(key);
+    // Writing the manifest would make the folder again where the disk should be (D113).
+    if (!this.folderAbsent()) this.library.remove(key);
     this.failed.delete(key);
     this.gone.delete(key);
     this.plan = this.plan.filter((e) => itemKey(e.kind, e.id) !== key);
@@ -259,12 +292,56 @@ export class Engine extends EventEmitter {
   async setFolder(folder: string) {
     this.abort?.abort();
     // The download in progress lets go of its file before the folder moves, and the
-    // loop has ended by the time `kick` starts a new one.
+    // loop has ended by the time the sync starts a new one.
     await this.loop;
-    this.library.moveTo(folder);
+    // The same folder, chosen again while it's missing: start over there (D113).
+    if (folder !== this.library.folder) this.library.moveTo(folder);
+    else this.library.load();
     this.config.folder = folder;
+    // Chosen by hand: what's there now is the library, even nothing.
+    this.config.libraryFolder = this.library.present() ? folder : null;
+    this.missing = false;
     this.emitState();
-    this.kick();
+    void this.sync();
+  }
+
+  /** The downloads folder can't be used right now (D113). */
+  get folderMissing() {
+    return this.missing;
+  }
+
+  /**
+   * A folder that held a manifest and lost it is on a disk that isn't there (unplugged,
+   * not mounted yet), not an empty library: syncing would download everything again,
+   * onto the system disk when the folder was a mount point.
+   */
+  private folderAbsent() {
+    return this.config.libraryFolder === this.library.folder && !this.library.present();
+  }
+
+  /** Whether the folder is missing; reads the library again when it changes. */
+  private checkFolder(): boolean {
+    const absent = this.folderAbsent();
+    if (absent !== this.missing) {
+      this.missing = absent;
+      if (absent) {
+        console.warn(`downloads folder missing: ${this.library.folder}`);
+        this.abort?.abort();
+        this.decision = null;
+      }
+      // Gone: forget what it held. Back: read what it holds.
+      this.library.load();
+      this.emitState();
+    }
+    if (absent && !this.folderTimer) {
+      this.folderTimer = setInterval(() => {
+        if (this.folderAbsent()) return;
+        if (this.folderTimer) clearInterval(this.folderTimer);
+        this.folderTimer = null;
+        void this.sync();
+      }, FOLDER_CHECK_MS);
+    }
+    return absent;
   }
 
   // ---- Sync ----------------------------------------------------------------------------
@@ -278,6 +355,8 @@ export class Engine extends EventEmitter {
   /** The sync itself; the download loop calls it directly so `gone` survives. */
   private async refresh(): Promise<void> {
     if (!this.server.ready) return;
+    // Waits for the folder: comes back through its check (D113).
+    if (this.checkFolder()) return;
     if (this.syncing) {
       this.syncAgain = true;
       return;
@@ -286,7 +365,14 @@ export class Engine extends EventEmitter {
     this.emitState();
     try {
       await this.checkOwner();
-      await this.flushProgress();
+      // The manifest is here now: from then on, its absence means a missing disk (D113).
+      if (this.config.libraryFolder !== this.library.folder)
+        this.config.libraryFolder = this.library.folder;
+      // Records the server fails on stay for the next sync; the downloads go on (D115).
+      await this.flushProgress().catch((e) => {
+        if (e instanceof Unreachable) throw e;
+        console.warn("offline progress not sent:", e);
+      });
       const av1 = this.config.av1;
       const plan = await this.server.json<DownloadPlan>(
         "/api/downloads/plan",
@@ -350,6 +436,9 @@ export class Engine extends EventEmitter {
     const decision = decide(this.plan, this.library.records(), this.quota);
     this.decision = decision;
     for (const key of decision.remove) {
+      // Being watched (D114): an episode marked watched in its end credits stays until
+      // the player lets go of it, and goes at a later sync.
+      if (this.inUse(key)) continue;
       if (this.downloading?.key === key) this.abort?.abort();
       this.library.remove(key);
     }
@@ -397,7 +486,7 @@ export class Engine extends EventEmitter {
 
   /** Starts the download loop if it isn't running. */
   kick() {
-    if (this.loop || this.config.paused || !this.server.ready) return;
+    if (this.loop || this.config.paused || !this.server.ready || this.missing) return;
     this.loop = this.runLoop().finally(() => {
       this.loop = null;
     });
@@ -405,6 +494,8 @@ export class Engine extends EventEmitter {
 
   private async runLoop() {
     while (!this.config.paused && this.decision) {
+      // Unplugged between two files: nothing is written where the disk was (D113).
+      if (this.checkFolder()) return;
       const next = this.decision.actions.find(
         (a) =>
           a.type === "download" && !this.library.get(a.key)?.complete && !this.failed.has(a.key),
@@ -612,6 +703,7 @@ export class Engine extends EventEmitter {
   localPlayback(kind: "movie" | "episode", id: number) {
     const item = this.library.get(itemKey(kind, id));
     if (!item?.complete) return null;
+    this.playing.set(item.key, Date.now());
     return {
       url: `/local/${item.key}/${VIDEO}`,
       subtitles: item.subtitles.map((s) => ({
@@ -646,6 +738,7 @@ export class Engine extends EventEmitter {
     const key = itemKey(report.kind, report.id);
     const item = this.library.get(key);
     if (item) {
+      if (item.complete) this.playing.set(key, Date.now());
       item.positionMs = report.positionMs;
       item.played = item.played || report.played;
       item.positionAt = now();
@@ -659,6 +752,15 @@ export class Engine extends EventEmitter {
       at: now(),
     });
     this.scheduleFlush();
+  }
+
+  /** The player used this item lately (D114). */
+  private inUse(key: string) {
+    const at = this.playing.get(key);
+    if (at === undefined) return false;
+    if (Date.now() - at < PLAYING_HOLD_MS) return true;
+    this.playing.delete(key);
+    return false;
   }
 
   private flushTimer: NodeJS.Timeout | null = null;
@@ -676,8 +778,23 @@ export class Engine extends EventEmitter {
     const pending: readonly PendingProgress[] = this.config.pendingProgress;
     if (pending.length === 0 || !this.server.ready) return;
     const batch = pending.slice(0, 1000);
-    await this.server.json("/api/progress/batch", batch);
-    this.config.removeProgress(batch);
+    try {
+      await this.server.json("/api/progress/batch", batch);
+      this.config.removeProgress(batch);
+    } catch (e) {
+      if (!refused(e)) throw e;
+      // One record the server can't read (D115) refuses the whole batch, and would at
+      // every sync: send them one by one and drop those refused on their own.
+      for (const record of batch) {
+        try {
+          await this.server.json("/api/progress/batch", [record]);
+        } catch (e) {
+          if (!refused(e)) throw e;
+          console.warn(`progress for ${record.kind} ${record.id} refused, dropped:`, e);
+        }
+        this.config.removeProgress([record]);
+      }
+    }
     this.online = true;
   }
 }

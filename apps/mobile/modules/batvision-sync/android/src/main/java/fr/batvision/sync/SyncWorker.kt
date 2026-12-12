@@ -22,6 +22,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
@@ -137,13 +138,21 @@ object Scheduler {
    * A sync right away: app opened, network back, button. No network constraint: Android
    * only counts a network once it reached the internet, and a server on the home network
    * must work without it. The engine handles an unreachable server itself.
+   *
+   * Asked while one runs (a download can take an hour), it runs after it rather than
+   * being dropped: what was asked for (a new download, a cancel elsewhere) waits for the
+   * current file, not for the next periodic sync. A request still waiting to run already
+   * covers a new one.
    */
   fun now(context: Context) {
     if (isTv(context)) return
     val request = OneTimeWorkRequestBuilder<SyncWorker>()
       .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
       .build()
-    WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
+    val work = WorkManager.getInstance(context)
+    val queued = runCatching { work.getWorkInfosForUniqueWork(NOW).get() }.getOrNull().orEmpty()
+    if (queued.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }) return
+    work.enqueueUniqueWork(NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
   }
 
   /** Items wait for Wi-Fi or the charger: run again as soon as that's true. */
