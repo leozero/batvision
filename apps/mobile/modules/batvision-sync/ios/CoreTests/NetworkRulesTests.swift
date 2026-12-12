@@ -37,6 +37,27 @@ final class NetworkRulesTests: XCTestCase {
     XCTAssertNil(check("max", capped, wifi, 5_000))
   }
 
+  func testUnderACapOnlyAFileThatFitsGoesOverMobileData() {
+    // D120: iOS goes on with a transfer while the app is suspended, past any check here.
+    let capped = rules(.all, cap: 2_000)
+    XCTAssertNil(NetworkRules.check(profile: "max", rules: capped, now: mobile, mobileBytesThisMonth: 500, remainingBytes: 1_500))
+    XCTAssertEqual(
+      NetworkRules.check(profile: "max", rules: capped, now: mobile, mobileBytesThisMonth: 500, remainingBytes: 1_501),
+      .mobileCap)
+    XCTAssertNil(NetworkRules.check(profile: "max", rules: capped, now: wifi, mobileBytesThisMonth: 500, remainingBytes: 9_000))
+    XCTAssertEqual(
+      NetworkRules.mobileWait(profile: "max", rules: capped, mobileBytesThisMonth: 500, remainingBytes: 9_000), .mobileCap)
+    // No cap, or a size not known: as before.
+    XCTAssertNil(NetworkRules.mobileWait(profile: "max", rules: rules(.all), mobileBytesThisMonth: 500, remainingBytes: 9_000))
+    XCTAssertNil(NetworkRules.mobileWait(profile: "max", rules: capped, mobileBytesThisMonth: 500, remainingBytes: nil))
+  }
+
+  func testBytesThatCameWhileSuspendedAreCountedAtTheEnd() {
+    XCTAssertEqual(NetworkRules.uncountedMobileBytes(cellular: 1_000, counted: 300), 700)
+    XCTAssertEqual(NetworkRules.uncountedMobileBytes(cellular: 300, counted: 300), 0)
+    XCTAssertEqual(NetworkRules.uncountedMobileBytes(cellular: 0, counted: 300), 0)
+  }
+
   func testChargingOnlyWaitsForTheChargerOnAnyNetwork() {
     let r = rules(.all, charging: true)
     XCTAssertEqual(check("max", r, wifi, 0), .charging)

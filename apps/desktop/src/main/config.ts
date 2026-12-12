@@ -25,6 +25,14 @@ interface ConfigData {
   /** The folder a download manifest was last seen in (D113): the same folder without its
    * manifest is a disk that isn't there, not an empty library. */
   libraryFolder: string | null;
+  /** A move of the downloads to another folder, under way or interrupted (D119): `to` is
+   * where they go, `others` folders earlier moves left some items in. */
+  move?: FolderMove | null;
+}
+
+export interface FolderMove {
+  to: string;
+  others: string[];
 }
 
 /** `Videos/BatVision`, or the `Videos/Batvision` earlier versions created (case matters on Linux). */
@@ -121,6 +129,14 @@ export class Config {
   }
   set libraryFolder(value: string | null) {
     this.data.libraryFolder = value;
+    this.save();
+  }
+
+  get move(): FolderMove | null {
+    return this.data.move ?? null;
+  }
+  set move(value: FolderMove | null) {
+    this.data.move = value;
     this.save();
   }
 

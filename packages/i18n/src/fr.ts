@@ -360,6 +360,7 @@ export const fr = {
     storagePhone: "Téléphone",
     storageSd: "Carte SD",
     sdMissing: "Aucune carte SD détectée : les fichiers restent sur le téléphone.",
+    storageMoving: "Déplacement des téléchargements : {{done}} sur {{total}}…",
     storageHint: {
       internal: "Dans la mémoire du téléphone, réservée à l'app.",
       sd: "Sur la carte SD. Les fichiers déjà téléchargés y sont déplacés.",
@@ -433,6 +434,7 @@ export const fr = {
     folder: "Dossier",
     chooseFolder: "Changer…",
     openFolder: "Ouvrir le dossier",
+    moving: "Déplacement vers {{folder}} : {{done}} sur {{total}}…",
     folderMissing:
       "Le dossier des téléchargements est introuvable ({{folder}}) : son disque est-il branché ? La synchronisation l'attend, ou un autre dossier.",
     used: "{{used}} utilisés sur {{quota}}",

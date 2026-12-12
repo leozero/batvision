@@ -17,6 +17,8 @@ export interface SyncState {
   lastError: string | null;
   storage: "internal" | "sd";
   sdAvailable: boolean;
+  /** The downloads are moving between the phone and the SD card (Android, D119). */
+  moving: { doneBytes: number; totalBytes: number } | null;
   usedBytes: number;
   quotaBytes: number | null;
   mobileBytesThisMonth: number;

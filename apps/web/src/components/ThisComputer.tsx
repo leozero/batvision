@@ -196,6 +196,21 @@ export function ThisComputerCard() {
           </p>
         ) : null}
 
+        {state.moving ? (
+          <div role="status">
+            <p className="mb-2 text-sm">
+              {t("desktop.moving", {
+                folder: state.moving.folder,
+                done: formatBytes(state.moving.doneBytes, i18n.language),
+                total: formatBytes(state.moving.totalBytes, i18n.language),
+              })}
+            </p>
+            <ProgressBar
+              value={state.moving.totalBytes ? state.moving.doneBytes / state.moving.totalBytes : 0}
+            />
+          </div>
+        ) : null}
+
         <div>
           <p className="mb-2 text-sm">
             {state.quotaBytes
@@ -250,13 +265,15 @@ export function ThisComputerCard() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="rounded-xl bg-surface-2 px-4 py-3">
               <p className="text-sm font-medium">{t("desktop.folder")}</p>
-              <p className="truncate text-xs text-faint" title={settings.folder}>
-                {settings.folder}
+              {/* The downloads state follows a move as it ends (D119). */}
+              <p className="truncate text-xs text-faint" title={state.folder}>
+                {state.folder}
               </p>
               <div className="mt-2 flex gap-2">
                 <Button
                   size="sm"
                   variant="ghost"
+                  disabled={Boolean(state.moving)}
                   onClick={async () => setSettings(await desktop?.chooseFolder())}
                 >
                   {t("desktop.chooseFolder")}

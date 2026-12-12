@@ -27,9 +27,19 @@ class Store(context: Context) {
     get() = prefs.getString("server", null)
     set(value) = prefs.edit().putString("server", value).apply()
 
+  /**
+   * The token once decrypted. The keystore is slow, and it was asked for on every request,
+   * every poster and every state sent to the interface. Gone with the session.
+   */
+  @Volatile private var cachedToken: String? = null
+
   var token: String?
-    get() = prefs.getString("token", null)?.let { runCatching { decrypt(it) }.getOrNull() }
-    set(value) = prefs.edit().putString("token", value?.let(::encrypt)).apply()
+    get() = cachedToken
+      ?: prefs.getString("token", null)?.let { runCatching { decrypt(it) }.getOrNull() }?.also { cachedToken = it }
+    set(value) {
+      prefs.edit().putString("token", value?.let(::encrypt)).apply()
+      cachedToken = value
+    }
 
   /** This phone's device id on the server (from the sign-in). */
   var deviceId: Long?
@@ -84,6 +94,7 @@ class Store(context: Context) {
   }
 
   fun clearSession() {
+    cachedToken = null
     prefs.edit().remove("token").remove("deviceId").remove("settings").remove("pendingProgress").apply()
   }
 

@@ -163,7 +163,16 @@ export function DeviceSettings({ device }: { device: Schemas["DeviceDownloads"] 
           testID="setting-storage"
           label={t("downloads.storage")}
           value={s.storage === "sd" ? t("mobile.storageSd") : t("mobile.storagePhone")}
-          hint={s.storage === "sd" && !sync.sdAvailable ? t("mobile.sdMissing") : undefined}
+          hint={
+            sync.moving
+              ? t("mobile.storageMoving", {
+                  done: formatBytes(sync.moving.doneBytes, i18n.language),
+                  total: formatBytes(sync.moving.totalBytes, i18n.language),
+                })
+              : s.storage === "sd" && !sync.sdAvailable
+                ? t("mobile.sdMissing")
+                : undefined
+          }
           onPress={() => setSheet("storage")}
         />
       ) : (
