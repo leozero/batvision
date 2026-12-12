@@ -427,6 +427,8 @@ export const en: Shape<typeof fr> = {
     folder: "Folder",
     chooseFolder: "Change…",
     openFolder: "Open folder",
+    folderMissing:
+      "The downloads folder can't be found ({{folder}}): is its disk plugged in? Syncing waits for it, or for another folder.",
     used: "{{used}} used of {{quota}}",
     usedNoQuota: "{{used}} used",
     pause: "Pause",

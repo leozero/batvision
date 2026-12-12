@@ -21,9 +21,13 @@ enum JSONValue {
 }
 
 enum PlanParser {
-  /// One item of `POST /api/downloads/plan`.
+  /// The kinds this engine downloads; a newer server may list others.
+  static let kinds: Set<String> = ["movie", "episode"]
+
+  /// One item of `POST /api/downloads/plan`, or `nil` when it can't be used. A kind this
+  /// version doesn't know is skipped: its key would stop the app at `Library.dir`.
   static func entry(_ o: [String: Any]) -> PlanEntry? {
-    guard let kind = JSONValue.string(o, "kind"), let id = JSONValue.int64(o, "id"),
+    guard let kind = JSONValue.string(o, "kind"), kinds.contains(kind), let id = JSONValue.int64(o, "id"),
       let profile = JSONValue.string(o, "profile"), let status = JSONValue.string(o, "status")
     else { return nil }
     let subtitles = (o["subtitles"] as? [[String: Any]] ?? []).compactMap { s -> PlanSubtitle? in

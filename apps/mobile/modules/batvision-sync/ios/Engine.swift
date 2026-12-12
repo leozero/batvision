@@ -64,6 +64,8 @@ final class Engine: NSObject {
   private var syncAgain = false
   private var busyChecks = 0
   private var flushScheduled = false
+  /// Downloaded items the player uses: not deleted by a sync meanwhile (D114).
+  private let playing = Playing()
   private var backgroundCompletion: (() -> Void)?
   private var backgroundEventsDone = false
   private let monitor = NWPathMonitor()
@@ -208,7 +210,12 @@ final class Engine: NSObject {
     }
     emit()
     do {
-      try await flushProgress(api)
+      do {
+        try await flushProgress(api)
+      } catch let ApiError.http(status, message) where status != 401 {
+        // Records the server fails on stay for the next sync; the downloads go on (D115).
+        log.warning("offline progress not sent: \(status) \(message, privacy: .public)")
+      }
       let fetched = try await api.plan(av1: store.av1)
       store.settings = fetched.settings
       locked {
@@ -247,7 +254,8 @@ final class Engine: NSObject {
   private func apply(_ api: Api) async throws {
     var decision = locked { Planner.decide(plan: plan, local: library.records(), quotaBytes: quota) }
     locked { self.decision = decision }
-    for key in decision.remove { removeLocal(key) }
+    // Being watched (D114): deleted at a sync after the player lets go of it.
+    for key in decision.remove where !playing.inUse(key) { removeLocal(key) }
     for action in decision.actions {
       do {
         switch action {
@@ -598,6 +606,7 @@ final class Engine: NSObject {
   func reportProgress(kind: String, id: Int64, positionMs: Int64, played: Bool) {
     let key = itemKey(kind, id)
     if var item = library.get(key) {
+      if item.complete { playing.touch(key) }
       item.positionMs = positionMs
       item.played = item.played || played
       item.positionAt = now()
@@ -625,8 +634,13 @@ final class Engine: NSObject {
     let pending = store.pendingProgress()
     guard !pending.isEmpty else { return }
     let batch = Array(pending.prefix(1000))
-    try await api.progress(batch)
-    store.removeProgress(batch)
+    let dropped = try await ProgressUpload.send(
+      batch, post: { try await api.progress($0) }, done: { store.removeProgress($0) },
+      isRefusal: { error in
+        if case let ApiError.http(status, _) = error { return ProgressUpload.refused(status: status) }
+        return false
+      })
+    for p in dropped { log.warning("progress for \(p.kind, privacy: .public) \(p.id) refused by the server, dropped") }
     locked { online = true }
   }
 
@@ -634,6 +648,7 @@ final class Engine: NSObject {
 
   func localPlayback(kind: String, id: Int64) -> [String: Any]? {
     guard let item = library.get(itemKey(kind, id)), item.complete else { return nil }
+    playing.touch(item.key)
     let dir = library.dir(item.key)
     return [
       "url": dir.appendingPathComponent(videoFile).absoluteString,

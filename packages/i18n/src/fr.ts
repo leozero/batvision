@@ -430,6 +430,8 @@ export const fr = {
     folder: "Dossier",
     chooseFolder: "Changer…",
     openFolder: "Ouvrir le dossier",
+    folderMissing:
+      "Le dossier des téléchargements est introuvable ({{folder}}) : son disque est-il branché ? La synchronisation l'attend, ou un autre dossier.",
     used: "{{used}} utilisés sur {{quota}}",
     usedNoQuota: "{{used}} utilisés",
     pause: "Mettre en pause",
