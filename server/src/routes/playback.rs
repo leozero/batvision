@@ -803,7 +803,7 @@ pub async fn subtitle(
                 .fetch_optional(&state.db)
                 .await?
                 .ok_or(ApiError::NotFound)?;
-            (format!("{f}_{s}"), path, Some(s), o)
+            (format!("{f}_{s}"), path, Some((f, s)), o)
         }
         Grant::External { x, o } => {
             let path: String = sqlx::query_scalar("SELECT path FROM subtitle_files WHERE id = ?")
@@ -826,31 +826,70 @@ pub async fn subtitle(
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_secs());
-    let cache = state
-        .config
-        .cache_dir
-        .join("subtitles")
-        .join(format!("{cache_name}_{modified}.vtt"));
+    let dir = state.config.cache_dir.join("subtitles");
+    let cache = dir.join(format!("{cache_name}_{modified}.vtt"));
     let vtt = match tokio::fs::read_to_string(&cache).await {
         Ok(vtt) => vtt,
         Err(_) => {
             // In a task of its own: reading a big file takes minutes, and it must go on
-            // (and be kept) if this request gives up. One at a time per subtitle.
+            // (and be kept) if this request gives up.
             let ffmpeg = state.config.ffmpeg.clone();
+            let db = state.db.clone();
             tokio::spawn(async move {
-                let lock = subtitle_lock(&cache);
+                // One at a time per video file, as all its text tracks come out of one
+                // read (D124): asking for another track meanwhile waits for that read
+                // and finds it done.
+                let lock_key = match stream {
+                    Some((f, _)) => dir.join(format!("{f}_{modified}")),
+                    None => cache.clone(),
+                };
+                let lock = subtitle_lock(&lock_key);
                 let _guard = lock.lock().await;
                 if let Ok(vtt) = tokio::fs::read_to_string(&cache).await {
                     return Ok(vtt);
                 }
-                let vtt = subtitles::to_webvtt(&ffmpeg, &input, stream).await?;
-                if let Some(dir) = cache.parent() {
-                    tokio::fs::create_dir_all(dir).await?;
+                tokio::fs::create_dir_all(&dir).await?;
+                let Some((f, s)) = stream else {
+                    let vtt = subtitles::to_webvtt(&ffmpeg, &input, None).await?;
+                    write_cached(&cache, &vtt).await?;
+                    return anyhow::Ok(vtt);
+                };
+                // Every text track of the file, the one asked for among them.
+                let probe: Option<String> =
+                    sqlx::query_scalar("SELECT probe_json FROM media_files WHERE id = ?")
+                        .bind(f)
+                        .fetch_optional(&db)
+                        .await?
+                        .flatten();
+                let mut streams: Vec<i64> = probe
+                    .and_then(|json| media_info::parse(&json).ok())
+                    .map(|info| {
+                        info.subtitles
+                            .iter()
+                            .filter(|t| t.text)
+                            .map(|t| t.index)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !streams.contains(&s) {
+                    streams = vec![s];
                 }
-                // Write then rename: a concurrent reader never sees a partial file.
-                let tmp = cache.with_extension("tmp");
-                tokio::fs::write(&tmp, &vtt).await?;
-                tokio::fs::rename(&tmp, &cache).await?;
+                let vtts = subtitles::embedded_to_webvtt(&ffmpeg, &input, &streams, &dir).await;
+                let mut asked = None;
+                for (index, vtt) in streams.into_iter().zip(vtts) {
+                    if index == s {
+                        asked = Some(vtt);
+                    } else if let Ok(vtt) = vtt {
+                        let other = dir.join(format!("{f}_{index}_{modified}.vtt"));
+                        // Not over one already there: it may be being read.
+                        if tokio::fs::metadata(&other).await.is_err() {
+                            write_cached(&other, &vtt).await?;
+                        }
+                    }
+                }
+                let vtt =
+                    asked.unwrap_or_else(|| Err(anyhow::anyhow!("subtitle {s} not extracted")))?;
+                write_cached(&cache, &vtt).await?;
                 anyhow::Ok(vtt)
             })
             .await
@@ -930,8 +969,15 @@ pub async fn hls(
     }
 }
 
-/// One lock per subtitle being converted, so that two requests for the same one don't
-/// both read the whole file.
+/// Write then rename: a concurrent reader never sees a partial file.
+async fn write_cached(cache: &std::path::Path, vtt: &str) -> std::io::Result<()> {
+    let tmp = cache.with_extension("tmp");
+    tokio::fs::write(&tmp, vtt).await?;
+    tokio::fs::rename(&tmp, cache).await
+}
+
+/// One lock per file being converted, so that two requests for its subtitles don't both
+/// read the whole file.
 fn subtitle_lock(cache: &std::path::Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     static LOCKS: std::sync::Mutex<
         Option<

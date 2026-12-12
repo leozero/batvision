@@ -1221,3 +1221,113 @@ async fn a_track_choice_is_kept_for_that_movie() {
             .unwrap();
     assert_eq!(stored.as_deref(), Some("eng"));
 }
+
+/// A 4 s MKV with French then English subtitles inside (streams 2 and 3).
+fn make_video_with_subtitles(root: &Path, relative: &str) {
+    let full = root.join(relative);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    let fr = root.join("fr.srt");
+    let en = root.join("en.srt");
+    std::fs::write(&fr, "1\n00:00:01,000 --> 00:00:02,000\nBonjour\n").unwrap();
+    std::fs::write(&en, "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+    let status = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc2=duration=4:size=320x240:rate=25")
+        .args(["-f", "lavfi", "-i", "sine=duration=4", "-i"])
+        .arg(&fr)
+        .arg("-i")
+        .arg(&en)
+        .args(["-map", "0", "-map", "1", "-map", "2", "-map", "3"])
+        .args(["-c:v", "libx264", "-c:a", "aac", "-c:s", "srt"])
+        .args(["-metadata:s:a:0", "language=eng"])
+        .args([
+            "-metadata:s:s:0",
+            "language=fre",
+            "-metadata:s:s:1",
+            "language=eng",
+        ])
+        .arg(&full)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::remove_file(fr).unwrap();
+    std::fs::remove_file(en).unwrap();
+}
+
+#[tokio::test]
+async fn embedded_subtitles_are_converted_in_one_read() {
+    use batvision_server::playback::subtitles;
+    if !ffmpeg_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    make_video_with_subtitles(dir.path(), "clip.mkv");
+    let input = dir.path().join("clip.mkv");
+    let ffmpeg = Path::new("ffmpeg");
+    let one_pass = subtitles::embedded_to_webvtt(ffmpeg, &input, &[2, 3], dir.path()).await;
+    let one_pass: Vec<String> = one_pass.into_iter().map(Result::unwrap).collect();
+    // The same as converting each one alone.
+    for (index, vtt) in [2, 3].into_iter().zip(&one_pass) {
+        let alone = subtitles::to_webvtt(ffmpeg, &input, Some(index))
+            .await
+            .unwrap();
+        assert_eq!(&alone, vtt);
+    }
+    assert!(one_pass[0].contains("Bonjour") && one_pass[1].contains("Hello"));
+    // The work folder is cleaned up.
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    // A stream ffmpeg can't make WebVTT of (the video) doesn't take the others down.
+    let mixed = subtitles::embedded_to_webvtt(ffmpeg, &input, &[0, 3], dir.path()).await;
+    assert!(mixed[0].is_err());
+    assert_eq!(mixed[1].as_ref().unwrap(), &one_pass[1]);
+}
+
+#[tokio::test]
+async fn asking_for_one_embedded_subtitle_caches_them_all() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let f = fixture().await;
+    make_video_with_subtitles(f.media.path(), "Films/Clip (2020)/Clip.mkv");
+    f.library("movies", "Films").await;
+    let id = f.get("/api/movies").await["items"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let (status, info) = f
+        .app
+        .post(
+            "/api/playback",
+            Some(&f.admin),
+            json!({ "kind": "movie", "id": id, "capabilities": browser_caps() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{info}");
+    // French subtitles chosen automatically: the admin's language is fr-FR, the audio English.
+    let (status, vtt) = f
+        .app
+        .get(info["subtitle_url"].as_str().unwrap(), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(vtt.as_str().unwrap().contains("Bonjour"), "{vtt}");
+    let mut cached: Vec<String> = std::fs::read_dir(f._cache.path().join("subtitles"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    cached.sort();
+    let file_id = info["media_file_id"].as_i64().unwrap();
+    assert_eq!(cached.len(), 2, "{cached:?}");
+    assert!(
+        cached[0].starts_with(&format!("{file_id}_2_")),
+        "{cached:?}"
+    );
+    assert!(
+        cached[1].starts_with(&format!("{file_id}_3_")),
+        "{cached:?}"
+    );
+    assert!(
+        std::fs::read_to_string(f._cache.path().join("subtitles").join(&cached[1]))
+            .unwrap()
+            .contains("Hello")
+    );
+}

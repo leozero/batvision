@@ -70,6 +70,46 @@ pub async fn original_language(
     Ok(language.flatten().as_deref().and_then(normalize_language))
 }
 
+/// `original_language` of many items in two queries (a device's download plan, D123).
+/// Items that don't exist are left out.
+pub async fn original_languages(
+    db: &crate::db::Db,
+    items: &[(crate::userdata::PlayableKind, i64)],
+) -> sqlx::Result<std::collections::HashMap<(crate::userdata::PlayableKind, i64), String>> {
+    use crate::userdata::PlayableKind;
+    let mut out = std::collections::HashMap::new();
+    for (kind, sql) in [
+        (
+            PlayableKind::Movie,
+            "SELECT id, original_language FROM movies WHERE id IN (SELECT value FROM json_each(?))",
+        ),
+        (
+            PlayableKind::Episode,
+            "SELECT e.id, s.original_language FROM episodes e JOIN series s ON s.id = e.series_id
+             WHERE e.id IN (SELECT value FROM json_each(?))",
+        ),
+    ] {
+        let ids: Vec<i64> = items
+            .iter()
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, id)| *id)
+            .collect();
+        if ids.is_empty() {
+            continue;
+        }
+        let rows: Vec<(i64, Option<String>)> = sqlx::query_as(sql)
+            .bind(serde_json::to_string(&ids).expect("serializable"))
+            .fetch_all(db)
+            .await?;
+        for (id, language) in rows {
+            if let Some(language) = language.as_deref().and_then(normalize_language) {
+                out.insert((kind, id), language);
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn same_language(a: Option<&str>, b: Option<&str>) -> bool {
     match (
         a.and_then(normalize_language),

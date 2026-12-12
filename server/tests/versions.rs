@@ -372,3 +372,96 @@ async fn copies_of_an_episode_are_its_versions() {
     let detail = f.get(&f.admin, &format!("/api/episodes/{id}")).await;
     assert_eq!(detail["file"]["id"], sd);
 }
+
+/// The library pages read a file's facts from columns, filled with its analysis or, for
+/// files analyzed before the columns existed, at startup (D123).
+#[tokio::test]
+async fn facts_of_files_analyzed_before_are_backfilled() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let (f, id, hd, sd) = two_versions().await;
+    let db = &f.app.state.db;
+    let before = f.get(&f.admin, &format!("/api/movies/{id}")).await;
+    assert_eq!(before["versions"][0]["label"], "720p · H.264");
+    assert_eq!(before["versions"][0]["audio_languages"], json!(["eng"]));
+    assert_eq!(before["versions"][1]["label"], "240p · H.264");
+
+    // As a database from before the columns: the probes are there, not their facts.
+    sqlx::query(
+        "UPDATE media_files SET video_codec = NULL, width = NULL, height = NULL, hdr = 0,
+           audio_languages = NULL, duration_ms = NULL",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    let missing = f.get(&f.admin, &format!("/api/movies/{id}")).await;
+    assert_eq!(missing["versions"][0]["label"], "Heat (1995) 720p.mp4");
+    let done = batvision_server::library::scanner::backfill_probe_facts(db)
+        .await
+        .unwrap();
+    assert_eq!(done, 2);
+    let after = f.get(&f.admin, &format!("/api/movies/{id}")).await;
+    assert_eq!(after["versions"], before["versions"]);
+
+    // A probe that can't be read is gone through once: its version reads as unanalyzed.
+    sqlx::query(
+        "UPDATE media_files SET probe_json = 'not json', audio_languages = NULL WHERE id = ?",
+    )
+    .bind(sd)
+    .execute(db)
+    .await
+    .unwrap();
+    let done = batvision_server::library::scanner::backfill_probe_facts(db)
+        .await
+        .unwrap();
+    assert_eq!(done, 1);
+    assert_eq!(
+        batvision_server::library::scanner::backfill_probe_facts(db)
+            .await
+            .unwrap(),
+        0
+    );
+    let broken = f.get(&f.admin, &format!("/api/movies/{id}")).await;
+    assert_eq!(broken["versions"][0]["id"], hd);
+    assert_eq!(broken["versions"][1]["label"], "Heat (1995) SD.mp4");
+    assert_eq!(broken["versions"][1]["video_codec"], Value::Null);
+    assert_eq!(broken["versions"][1]["duration_ms"], Value::Null);
+}
+
+#[tokio::test]
+async fn home_cards_show_the_duration_of_the_version_played() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let (f, id, _, sd) = two_versions().await;
+    let user = f.app.create_user(&f.admin, "bob").await;
+    let (status, _) = f
+        .play(
+            &f.admin,
+            json!({ "kind": "movie", "id": id, "capabilities": caps(), "media_file_id": sd }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    // Both started it (a few seconds of a test clip are too short to count as a start).
+    sqlx::query(
+        "INSERT INTO user_item_data (user_id, item_kind, item_id, position_ms, last_played_at,
+           updated_at) SELECT id, 'movie', ?, 1000, 1, 1 FROM users",
+    )
+    .bind(id)
+    .execute(&f.app.state.db)
+    .await
+    .unwrap();
+    let duration = |home: &Value, rail: &str| home[rail][0]["duration_ms"].as_i64().unwrap();
+    // The admin plays the 4 s SD copy, Bob the 8 s 720p one.
+    let home = f.get(&f.admin, "/api/home").await;
+    assert_eq!(home["continue_watching"][0]["id"], id);
+    assert!((3_500..4_500).contains(&duration(&home, "continue_watching")));
+    assert_eq!(
+        home["hero"]["duration_ms"],
+        home["continue_watching"][0]["duration_ms"]
+    );
+    assert_eq!(home["hero"]["title"], "Heat");
+    let theirs = f.get(&user, "/api/home").await;
+    assert!((7_500..8_500).contains(&duration(&theirs, "continue_watching")));
+}

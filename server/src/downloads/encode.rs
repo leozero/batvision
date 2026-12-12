@@ -584,8 +584,11 @@ impl Encoder {
 
         // Every text subtitle, embedded or external, as WebVTT next to the video.
         let mut subs = Vec::new();
-        for track in info.subtitles.iter().filter(|s| s.text) {
-            if let Ok(vtt) = subtitles::to_webvtt(&self.ffmpeg, &input, Some(track.index)).await {
+        let text: Vec<_> = info.subtitles.iter().filter(|s| s.text).collect();
+        let streams: Vec<i64> = text.iter().map(|t| t.index).collect();
+        let vtts = subtitles::embedded_to_webvtt(&self.ffmpeg, &input, &streams, &dir).await;
+        for (track, vtt) in text.into_iter().zip(vtts) {
+            if let Ok(vtt) = vtt {
                 let file = format!("sub{}.vtt", subs.len());
                 tokio::fs::write(dir.join(&file), vtt).await?;
                 subs.push(VariantSubtitle {

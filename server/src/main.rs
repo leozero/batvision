@@ -27,6 +27,10 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(?config, "starting BatVision");
 
     let db = db::open(&config.data_dir).await?;
+    let backfilled = batvision_server::library::scanner::backfill_probe_facts(&db).await?;
+    if backfilled > 0 {
+        tracing::info!(files = backfilled, "facts of analyzed files extracted");
+    }
     let mut state = AppState::new(config.clone(), db);
     // Persisted so signed media URLs survive a restart.
     state.signer =
