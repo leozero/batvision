@@ -232,6 +232,17 @@ export const fr = {
       low: "Basse",
       sos: "SOS",
     },
+    output: {
+      title: "Sortie audio",
+      auto: "Automatique",
+      speaker: "Haut-parleur",
+      wired: "Casque filaire",
+      bluetooth: "Bluetooth",
+      usb: "USB",
+      hdmi: "HDMI",
+      dock: "Station d'accueil",
+      absent: "Non branchée : le son va où Android l'envoie",
+    },
     kind: {
       commentary: "Commentaires",
       forced: "Forcés",

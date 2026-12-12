@@ -4,7 +4,6 @@ import android.media.MediaCodecList
 import android.os.Build
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
-import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.ModuleDefinition
 
 /** `BatvisionSync` in JavaScript: the session, the engine's state and its controls. */
@@ -15,7 +14,13 @@ class BatvisionSyncModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("BatvisionSync")
-    Events("onState")
+    Events("onState", "onAudioOutputs")
+
+    OnCreate {
+      appContext.reactContext?.let { ctx ->
+        AudioOutputs.start(ctx) { sendEvent("onAudioOutputs", audioOutputs()) }
+      }
+    }
 
     OnStartObserving { engine.addListener(listener) }
     OnStopObserving { engine.removeListener(listener) }
@@ -70,6 +75,14 @@ class BatvisionSyncModule : Module() {
 
     Function("capabilities") { capabilities() }
 
+    /** Where the video's sound can go, and the output chosen for it (D126). */
+    Function("audioOutputs") { audioOutputs() }
+
+    Function("setAudioOutput") { id: String? ->
+      AudioOutputs.choose(id)
+      sendEvent("onAudioOutputs", audioOutputs())
+    }
+
     /** How this phone presents itself (D72): model name, hardware AV1. */
     Function("deviceInfo") {
       val av1 = hardwareAv1()
@@ -77,6 +90,9 @@ class BatvisionSyncModule : Module() {
       mapOf("model" to Build.MODEL, "manufacturer" to Build.MANUFACTURER, "av1" to av1)
     }
   }
+
+  private fun audioOutputs(): Map<String, Any?> =
+    mapOf("outputs" to AudioOutputs.list(), "choice" to AudioOutputs.choice())
 
   /** What this phone decodes, in the server's terms (ffprobe codec names). */
   private fun capabilities(): Map<String, Any?> {

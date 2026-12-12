@@ -39,6 +39,13 @@ import Video, { SelectedTrackType, type VideoRef } from "react-native-video";
 import { Pressable } from "../../../components/Pressable";
 import { COLORS } from "../../../components/ui";
 import { ApiError, api, call, type Schemas, Unreachable } from "../../../lib/api";
+import {
+  type AudioOutput,
+  CAN_PICK_OUTPUT,
+  chooseAudioOutput,
+  useAudioOutputs,
+} from "../../../lib/audioOutput";
+import { useKeys } from "../../../lib/input";
 import { cachedPreferences } from "../../../lib/prefsCache";
 import {
   type AutoInput,
@@ -160,8 +167,10 @@ export default function Player() {
   // Where the bar starts on screen, and the time under the finger while it drags (s).
   const barLeft = useRef(0);
   const [scrub, setScrub] = useState<number | null>(null);
-  // TV remote (D112): where the remote lands when the controls show, whether it's on the
-  // seek bar, and each key press (the controls hide a while after the last one).
+  // Driven by keys: a TV remote (D112), or a gamepad or a keyboard (D125).
+  const remote = useKeys();
+  // Where the remote lands when the controls show, whether it's on the seek bar, and each
+  // key press (the controls hide a while after the last one).
   const [tvFocus, setTvFocus] = useState<"play" | "seek">("play");
   const [onSeekBar, setOnSeekBar] = useState(false);
   const [activity, setActivity] = useState(0);
@@ -383,7 +392,9 @@ export default function Player() {
     else void start({ startMs: target });
   };
 
-  // ---- TV remote (D112) ------------------------------------------------------------------
+  // ---- TV remote (D112), gamepad (D125) --------------------------------------------------
+  const remoteRef = useRef(remote);
+  remoteRef.current = remote;
   const controlsRef = useRef(controls);
   controlsRef.current = controls;
   const seekRef = useRef(seekTo);
@@ -447,18 +458,19 @@ export default function Player() {
         break;
     }
   };
-  const remote = useRef(onRemote);
-  remote.current = onRemote;
+  const remoteHandler = useRef(onRemote);
+  remoteHandler.current = onRemote;
+  // Only keys send these: a phone used by touch never gets one.
   useTVEventHandler(
     useCallback((evt: TVRemoteEvent) => {
-      if (IS_TV) remote.current(evt);
+      if (evt.eventType !== "focus" && evt.eventType !== "blur") remoteHandler.current(evt);
     }, []),
   );
 
-  // Back: drops a seek in progress, then hides the controls, then leaves.
+  // Back, with keys: drops a seek in progress, then hides the controls, then leaves.
   useEffect(() => {
-    if (!IS_TV) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!remoteRef.current) return false;
       if (scrubRef.current !== null) {
         if (scrubTimer.current) clearTimeout(scrubTimer.current);
         scrubTimer.current = null;
@@ -481,10 +493,10 @@ export default function Player() {
   // The controls step aside a few seconds after the last key, while the video plays.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each key press restarts the wait
   useEffect(() => {
-    if (!IS_TV || !controls || paused || sheet || scrub !== null) return;
+    if (!remote || !controls || paused || sheet || scrub !== null) return;
     const timer = setTimeout(() => setControls(false), 5_000);
     return () => clearTimeout(timer);
-  }, [controls, paused, sheet, scrub, activity]);
+  }, [remote, controls, paused, sheet, scrub, activity]);
 
   // Leaving the player (back, another screen): stop and save now. The screen itself
   // may be torn down a few seconds later, and must not keep playing meanwhile.
@@ -557,6 +569,20 @@ export default function Player() {
       ? null
       : `l${localSubtitle}`
     : currentSubtitle;
+  // Where the sound goes (Android, D126): offered once there's a choice to make.
+  const { outputs, choice: outputChoice } = useAudioOutputs();
+  const outputOptions: (AudioOutput & { absent?: boolean })[] = [...outputs];
+  if (outputChoice && !outputs.some((o) => o.id === outputChoice)) {
+    const [kind = "usb", ...name] = outputChoice.split(":");
+    outputOptions.push({
+      id: outputChoice,
+      kind: kind as AudioOutput["kind"],
+      name: name.join(":"),
+      absent: true,
+    });
+  }
+  const outputLabel = (o: AudioOutput) =>
+    o.kind === "speaker" ? t("player.output.speaker") : o.name || t(`player.output.${o.kind}`);
   const languageLabel = (code: string | null | undefined) =>
     languageName(code, i18n.language) ?? t("player.unknownLanguage");
   const position = positionRef.current / 1000;
@@ -637,8 +663,8 @@ export default function Player() {
       <Pressable
         testID="player-surface"
         className="absolute inset-0"
-        // A TV has no touch: the remote's keys drive the player (D112).
-        focusable={!IS_TV}
+        // Driven by keys, the remote's keys drive the player (D112, D125), not this surface.
+        focusable={!remote}
         onPress={(e) => {
           const x = e.nativeEvent.locationX / (screenWidth || 1);
           const side = x < 1 / 3 ? "left" : x > 2 / 3 ? "right" : null;
@@ -769,7 +795,7 @@ export default function Player() {
             <Pressable
               testID="play-pause"
               accessibilityRole="button"
-              hasTVPreferredFocus={IS_TV && tvFocus === "play"}
+              hasTVPreferredFocus={remote && tvFocus === "play"}
               accessibilityLabel={t(paused ? "player.play" : "player.pause")}
               onPress={() => setPaused((p) => !p)}
               className="size-16 items-center justify-center rounded-full bg-black/50"
@@ -808,7 +834,7 @@ export default function Player() {
                 barWidth={barWidth.current}
               />
             ) : null}
-            {IS_TV ? (
+            {remote ? (
               // The remote on the bar: left and right move the picture; OK jumps there at once,
               // or pauses and plays when no seek is pending.
               <Pressable
@@ -916,7 +942,7 @@ export default function Player() {
             next to it, and OK closed the menu (D112). */}
         <Pressable
           accessible={false}
-          focusable={!IS_TV}
+          focusable={!remote}
           // A choice's focus reaches it too: no ring of its own.
           ringOnChild
           className="flex-1 items-end justify-center bg-black/60 p-6"
@@ -924,7 +950,7 @@ export default function Player() {
         >
           <Pressable
             accessible={false}
-            focusable={!IS_TV}
+            focusable={!remote}
             ringOnChild
             className="max-h-full w-80 rounded-card bg-surface p-4"
             onPress={() => {}}
@@ -988,7 +1014,7 @@ export default function Player() {
                         key={q}
                         testID={`quality-${q}`}
                         // The remote starts on the current choice.
-                        hasTVPreferredFocus={IS_TV && selected}
+                        hasTVPreferredFocus={remote && selected}
                         onPress={() => {
                           setSheet(null);
                           setMode(q);
@@ -1014,7 +1040,7 @@ export default function Player() {
                     <Pressable
                       key={a.index}
                       testID={`audio-${a.index}`}
-                      hasTVPreferredFocus={IS_TV && a.index === audioSelected}
+                      hasTVPreferredFocus={remote && a.index === audioSelected}
                       onPress={() => {
                         setSheet(null);
                         if (local) setLocalAudioIndex(a.index);
@@ -1080,6 +1106,36 @@ export default function Player() {
                       </Text>
                     </Pressable>
                   ))}
+                  {CAN_PICK_OUTPUT && (outputOptions.length > 1 || outputChoice) ? (
+                    <>
+                      <Text className="mb-2 mt-4 text-base font-semibold text-fg">
+                        {t("player.output.title")}
+                      </Text>
+                      {[null, ...outputOptions].map((o) => {
+                        const selected = (o?.id ?? null) === outputChoice;
+                        return (
+                          <Pressable
+                            key={o?.id ?? "auto"}
+                            testID={`output-${o?.id ?? "auto"}`}
+                            onPress={() => {
+                              setSheet(null);
+                              chooseAudioOutput(o?.id ?? null);
+                            }}
+                            className={`rounded-lg px-3 py-2.5 ${selected ? "bg-accent/15" : ""}`}
+                          >
+                            <Text className={selected ? "font-semibold text-accent" : "text-fg"}>
+                              {o ? outputLabel(o) : t("player.output.auto")}
+                            </Text>
+                            {o?.absent ? (
+                              <Text className="text-xs text-faint">
+                                {t("player.output.absent")}
+                              </Text>
+                            ) : null}
+                          </Pressable>
+                        );
+                      })}
+                    </>
+                  ) : null}
                 </>
               ) : null}
             </ScrollView>
