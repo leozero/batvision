@@ -95,6 +95,7 @@ function SettingsForm({ device }: { device: Schemas["DeviceDownloads"] }) {
   const [revision, setRevision] = useState(0);
   useEffect(() => setS(device.settings), [device.settings]);
   const save = useMutation({
+    meta: { inlineError: true },
     mutationFn: (settings: Schemas["DeviceSettings"]) =>
       call(
         api.PUT("/api/downloads/devices/{id}/settings", {

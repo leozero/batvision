@@ -186,10 +186,7 @@ export function MoviesPage({ initialSort }: { initialSort?: SortOrder }) {
           ))}
         </PosterGrid>
       )}
-      <LoadMore
-        active={!!query.hasNextPage && !query.isFetchingNextPage}
-        onVisible={() => query.fetchNextPage()}
-      />
+      <LoadMore query={query} />
     </Page>
   );
 }
@@ -232,10 +229,7 @@ export function SeriesListPage() {
           ))}
         </PosterGrid>
       )}
-      <LoadMore
-        active={!!query.hasNextPage && !query.isFetchingNextPage}
-        onVisible={() => query.fetchNextPage()}
-      />
+      <LoadMore query={query} />
     </Page>
   );
 }

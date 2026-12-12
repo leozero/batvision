@@ -25,6 +25,7 @@ export const en: Shape<typeof fr> = {
     next: "Next",
     retry: "Retry",
     loadError: "Loading failed.",
+    loadMoreError: "The next titles didn't load.",
   },
   nav: {
     downloads: "Downloads",
@@ -103,6 +104,8 @@ export const en: Shape<typeof fr> = {
     unreadable_file: "This file can't be read.",
     upstream_error: "The external service isn't responding.",
     storage_full: "The server's disk is full: playback can't start for now.",
+    unknown_version: "This file isn't a version of this title.",
+    rejected: "The server refused the request.",
     internal: "Server error.",
   },
   home: {

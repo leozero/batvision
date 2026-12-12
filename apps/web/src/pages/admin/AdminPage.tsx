@@ -32,7 +32,7 @@ import {
   TabPanel,
   Tabs,
 } from "../../components/ui";
-import { ApiError, api, call, type Schemas } from "../../lib/api";
+import { api, call, type Schemas } from "../../lib/api";
 import { formatBytes } from "../../lib/bytes";
 import { copyText } from "../../lib/clipboard";
 import { errorText } from "../../lib/errors";
@@ -144,6 +144,7 @@ function LibrariesCard() {
     invalidateLibrary(qc);
   };
   const create = useMutation({
+    meta: { inlineError: true },
     mutationFn: () => call(api.POST("/api/admin/libraries", { body: { name, kind, path } })),
     onSuccess: () => {
       setName("");
@@ -345,6 +346,7 @@ function UsersCard() {
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<"user" | "admin">("user");
   const create = useMutation({
+    meta: { inlineError: true },
     mutationFn: () => call(api.POST("/api/admin/users", { body: { username, password, role } })),
     onSuccess: () => {
       setUsername("");
@@ -353,6 +355,7 @@ function UsersCard() {
     },
   });
   const remove = useMutation({
+    meta: { inlineError: true },
     mutationFn: (id: number) =>
       call(api.DELETE("/api/admin/users/{id}", { params: { path: { id } } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: usersQuery.queryKey }),
@@ -360,11 +363,13 @@ function UsersCard() {
   // Someone locked out: a temporary password, shown once, and no second factor.
   const [temporary, setTemporary] = useState<{ name: string; password: string } | null>(null);
   const resetPassword = useMutation({
+    meta: { inlineError: true },
     mutationFn: (u: { id: number; username: string }) =>
       call(api.POST("/api/admin/users/{id}/password", { params: { path: { id: u.id } } })),
     onSuccess: (data, u) => setTemporary({ name: u.username, password: data.password }),
   });
   const resetTotp = useMutation({
+    meta: { inlineError: true },
     mutationFn: (id: number) =>
       call(api.DELETE("/api/admin/users/{id}/totp", { params: { path: { id } } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: usersQuery.queryKey }),
@@ -477,9 +482,7 @@ function UsersCard() {
           </Select>
         </Field>
         <div className="sm:col-span-3">
-          <ErrorText>
-            {create.error instanceof ApiError ? errorText(t, create.error) : null}
-          </ErrorText>
+          <ErrorText>{create.error ? errorText(t, create.error) : null}</ErrorText>
           <Button type="submit" loading={create.isPending}>
             <UserPlus className="size-4" />
             {t("admin.createUser")}
@@ -534,11 +537,13 @@ function TrickplayCard() {
   const [size, setSize] = useState("50");
   const refresh = () => qc.invalidateQueries({ queryKey: trickplayAdminQuery.queryKey });
   const generate = useMutation({
+    meta: { inlineError: true },
     mutationFn: (count: number | null) =>
       call(api.POST("/api/admin/trickplay/generate", { body: { count } })),
     onSuccess: refresh,
   });
   const stop = useMutation({
+    meta: { inlineError: true },
     mutationFn: () => call(api.DELETE("/api/admin/trickplay/queue")),
     onSuccess: refresh,
   });

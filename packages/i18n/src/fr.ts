@@ -20,6 +20,7 @@ export const fr = {
     next: "Suivant",
     retry: "Réessayer",
     loadError: "Le chargement a échoué.",
+    loadMoreError: "Les titres suivants n'ont pas pu être chargés.",
   },
   nav: {
     downloads: "Téléchargements",
@@ -101,6 +102,8 @@ export const fr = {
     upstream_error: "Le service externe ne répond pas.",
     storage_full:
       "Le disque du serveur est plein : la lecture ne peut pas démarrer pour l'instant.",
+    unknown_version: "Ce fichier n'est pas une version de ce titre.",
+    rejected: "Le serveur a refusé la demande.",
     internal: "Erreur du serveur.",
   },
   home: {
