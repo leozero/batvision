@@ -45,6 +45,8 @@ pub const WIDTH: i64 = 320;
 pub const HEIGHT: i64 = 180;
 pub const COLUMNS: i64 = 10;
 pub const ROWS: i64 = 10;
+/// Longest an ffmpeg pass may run: one over a whole 4K remux takes minutes, not hours.
+const RUN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// Where a file's thumbnails stand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -379,12 +381,20 @@ impl Trickplay {
     }
 
     /// Runs ffmpeg; its log on success (the first pass reads frame times from it).
+    /// One worker makes every file's thumbnails: an ffmpeg that hangs (a stalled network
+    /// share, a pathological file) is killed rather than holding them all up.
     async fn run(&self, args: &[String]) -> anyhow::Result<String> {
-        let output = Command::new(&self.ffmpeg)
-            .args(args)
-            .kill_on_drop(true)
-            .output()
-            .await?;
+        let output = tokio::time::timeout(
+            RUN_TIMEOUT,
+            Command::new(&self.ffmpeg)
+                .args(args)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!("ffmpeg took over {} minutes", RUN_TIMEOUT.as_secs() / 60)
+        })??;
         let log = String::from_utf8_lossy(&output.stderr).into_owned();
         if !output.status.success() {
             // The log runs at info level for the frame times: keep its end, where errors are.

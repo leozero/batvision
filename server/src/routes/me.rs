@@ -242,10 +242,23 @@ pub async fn totp_enable(
         return Err(ApiError::InvalidCredentials);
     }
     check_second_factor(&state, current.user.id, &req.code).await?;
+    // Other devices signed in with the password alone. Left signed in, they would count
+    // as protected by the new second factor: an administrator's would gain admin access.
+    let mut tx = state.db.begin().await?;
     sqlx::query("UPDATE users SET totp_enabled = 1 WHERE id = ?")
         .bind(current.user.id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
+    sqlx::query(
+        "UPDATE devices SET revoked_at = ? WHERE user_id = ? AND id != ? AND revoked_at IS NULL",
+    )
+    .bind(now())
+    .bind(current.user.id)
+    .bind(current.device_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    crate::downloads::service::release_revoked_devices(&state).await?;
     let codes = auth::regenerate_recovery_codes(&state.db, current.user.id).await?;
     Ok(Json(RecoveryCodes { codes }))
 }

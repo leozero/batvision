@@ -39,9 +39,16 @@ pub struct Config {
     pub encode_cache_gb: u64,
     /// How many download versions may encode at the same time.
     pub encode_concurrency: usize,
+    /// Free space, in GB, kept on the cache volume: no transcode or encode starts below it.
+    pub min_free_gb: u64,
 }
 
 impl Config {
+    /// `min_free_gb` in bytes.
+    pub fn min_free_bytes(&self) -> u64 {
+        self.min_free_gb.saturating_mul(1_000_000_000)
+    }
+
     pub fn from_env() -> anyhow::Result<Self> {
         Self::from_lookup(|key| std::env::var(key).ok())
     }
@@ -81,6 +88,9 @@ impl Config {
             encode_concurrency: get("BATVISION_ENCODE_CONCURRENCY", "1")
                 .parse()
                 .context("BATVISION_ENCODE_CONCURRENCY must be a number")?,
+            min_free_gb: get("BATVISION_MIN_FREE_GB", "5")
+                .parse()
+                .context("BATVISION_MIN_FREE_GB must be a number")?,
         })
     }
 }
@@ -111,6 +121,7 @@ impl std::fmt::Debug for Config {
             )
             .field("encode_cache_gb", &self.encode_cache_gb)
             .field("encode_concurrency", &self.encode_concurrency)
+            .field("min_free_gb", &self.min_free_gb)
             .finish()
     }
 }

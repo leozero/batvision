@@ -99,6 +99,8 @@ export const fr = {
     totp_not_set_up: "Commencez par afficher le QR code de la double authentification.",
     unreadable_file: "Ce fichier est illisible.",
     upstream_error: "Le service externe ne répond pas.",
+    storage_full:
+      "Le disque du serveur est plein : la lecture ne peut pas démarrer pour l'instant.",
     internal: "Erreur du serveur.",
   },
   home: {
@@ -516,6 +518,18 @@ export const fr = {
     quickConnectHint: "Entrez le code affiché sur la TV pour la connecter à votre compte.",
     connect: "Connecter",
     deviceConnected: "Appareil connecté.",
+    quickConnectConfirm: "Connecter « {{name}} » à votre compte ?",
+    quickConnectFrom: "{{platform}}, depuis {{ip}}, il y a {{seconds}} s",
+    quickConnectWarning:
+      "N'approuvez qu'un appareil que vous avez devant vous : qui le tient utilisera votre compte.",
+    platforms: {
+      web: "Navigateur",
+      desktop: "Application de bureau",
+      android: "Android",
+      android_tv: "Android TV",
+      ios: "iPhone ou iPad",
+      other: "Autre appareil",
+    },
     devicesHint:
       "Les appareils connectés à votre compte. Révoquez ceux que vous ne reconnaissez pas.",
     thisDevice: "Cet appareil",

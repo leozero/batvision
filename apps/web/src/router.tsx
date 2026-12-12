@@ -4,6 +4,7 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   Outlet,
   redirect,
 } from "@tanstack/react-router";
@@ -12,8 +13,6 @@ import { AppLayout } from "./components/Layout";
 import { desktop, hasServer, isUnreachable } from "./lib/desktop";
 import { meQuery, setupQuery } from "./lib/queries";
 import { InvitePage, LoginPage, SetupPage } from "./pages/AuthPages";
-import { AccountPage } from "./pages/account/AccountPage";
-import { AdminPage } from "./pages/admin/AdminPage";
 import { MoviesPage, SeriesListPage } from "./pages/BrowsePages";
 import { ConnectPage, OfflinePage } from "./pages/DesktopPages";
 import { DownloadsPage } from "./pages/DownloadsPage";
@@ -24,7 +23,12 @@ import { SagaPage, SagasPage } from "./pages/SagasPage";
 import { SearchPage } from "./pages/SearchPage";
 import { SeriesDetailPage } from "./pages/SeriesDetailPage";
 import { WatchlistPage } from "./pages/WatchlistPage";
-import { PlayerPage } from "./player/PlayerPage";
+
+// Loaded when first opened: hls.js, the admin pages and the QR code library are most of
+// the bundle, and most visits never need them.
+const PlayerPage = lazyRouteComponent(() => import("./player/PlayerPage"), "PlayerPage");
+const AdminPage = lazyRouteComponent(() => import("./pages/admin/AdminPage"), "AdminPage");
+const AccountPage = lazyRouteComponent(() => import("./pages/account/AccountPage"), "AccountPage");
 
 type Context = { queryClient: QueryClient };
 

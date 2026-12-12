@@ -29,7 +29,8 @@ class PlannerTest {
     variantId: Long? = id * 10,
     profile: String = "max",
     sizeBytes: Long = gb,
-  ) = "episode-$id" to LocalRecord("episode-$id", complete, variantId, profile, null, sizeBytes)
+    contentId: String? = null,
+  ) = "episode-$id" to LocalRecord("episode-$id", complete, variantId, profile, null, sizeBytes, contentId)
 
   private fun Decision.steps() = actions.map {
     when (it) {
@@ -121,6 +122,23 @@ class PlannerTest {
       null,
     )
     assertEquals(listOf("episode-1"), other.remove)
+  }
+
+  @Test
+  fun `drops a partial file of another encode that got the same variant id`() {
+    val plan = listOf(entry(1, "ready").copy(contentId = "10-2000"))
+    val partial = { contentId: String? -> mapOf(local(1, complete = false, sizeBytes = 100, contentId = contentId)) }
+    assertEquals(emptyList<String>(), Planner.decide(plan, partial("10-2000"), null).remove)
+    assertEquals(listOf("episode-1"), Planner.decide(plan, partial("10-1000"), null).remove)
+    // Kept by an earlier version, without an identity: can't be trusted either.
+    assertEquals(listOf("episode-1"), Planner.decide(plan, partial(null), null).remove)
+  }
+
+  @Test
+  fun `reads where a partial answer starts`() {
+    assertEquals(100L, rangeStart("bytes 100-199/200"))
+    assertEquals(null, rangeStart(null))
+    assertEquals(null, rangeStart("bytes */200"))
   }
 
   @Test

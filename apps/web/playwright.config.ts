@@ -87,6 +87,8 @@ export default defineConfig({
         BATVISION_WEB_DIR: "dist",
         BATVISION_DATA_DIR: join(root, "data"),
         BATVISION_CACHE_DIR: join(root, "cache"),
+        // Whatever room the machine has: no free-space reserve for test transcodes.
+        BATVISION_MIN_FREE_GB: "0",
         BATVISION_MEDIA_DIR: join(root, "media"),
         BATVISION_SCAN_INTERVAL_MINUTES: "0",
         BATVISION_SECURE_COOKIES: "false",

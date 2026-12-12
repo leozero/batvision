@@ -30,6 +30,8 @@ struct PlanEntry: Equatable {
   var error: String? = nil
   /// `manual`, `rolling`, `season` or `watchlist`: what cancelling removes (D74).
   var source: String? = nil
+  /// The encoded file's identity: a partial download kept under another one is from another encode.
+  var contentId: String? = nil
 
   var key: String { itemKey(kind, id) }
 }
@@ -44,6 +46,8 @@ struct LocalRecord: Equatable {
   let audioLanguage: String?
   /// Bytes on disk.
   let sizeBytes: Int64
+  /// Its `content_id`: variant ids can be reused by a later encode.
+  var contentId: String? = nil
 }
 
 enum Action: Equatable {
@@ -137,8 +141,10 @@ enum Planner {
 
     let remove = local.filter { l in
       guard kept.contains(l.key), let entry = plan.first(where: { $0.key == l.key }) else { return true }
-      // A stale copy (other profile or audio) or a partial download of another variant.
-      return l.complete ? !matches(l, entry) : l.variantId != entry.variantId
+      // A stale copy (other profile or audio) or a partial download of another variant, or
+      // of another encode that got the same variant id: resuming it would join two files.
+      if l.complete { return !matches(l, entry) }
+      return l.variantId != entry.variantId || (entry.contentId != nil && l.contentId != entry.contentId)
     }.map(\.key)
 
     return Decision(actions: requests + downloads, remove: remove, overQuota: overQuota, usedBytes: used)

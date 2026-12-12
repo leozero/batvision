@@ -2,6 +2,7 @@ import "./styles.css";
 import "./i18n";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
+import { MotionConfig } from "motion/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import i18n, { uiLanguageFor } from "./i18n";
@@ -48,7 +49,10 @@ function signedOut(error: unknown) {
 queryClient.getQueryCache().subscribe((event) => {
   if (event.query.queryKey[0] === meQuery.queryKey[0] && event.type === "updated") {
     const me = event.query.state.data as { language?: string } | null | undefined;
-    if (me?.language) void i18n.changeLanguage(uiLanguageFor(me.language));
+    // Only on a real change: i18next announces even a same-language "change", which hands
+    // out a new `t` and re-runs whatever depends on it (the player reloaded its stream).
+    const language = me?.language ? uiLanguageFor(me.language) : null;
+    if (language && language !== i18n.language) void i18n.changeLanguage(language);
   }
 });
 
@@ -65,7 +69,10 @@ void reportAv1Support();
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      {/* The system's "reduce motion" setting also stops the JS-driven animations. */}
+      <MotionConfig reducedMotion="user">
+        <RouterProvider router={router} />
+      </MotionConfig>
     </QueryClientProvider>
   </StrictMode>,
 );

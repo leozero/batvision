@@ -45,6 +45,8 @@ struct StoredItem: Codable, Equatable {
   /// Unix seconds of the last local or server position update.
   var positionAt: Int64
   var downloadedAt: Int64?
+  /// The plan's `content_id` of the file this was downloaded from.
+  var contentId: String? = nil
 }
 
 private struct Manifest: Codable {
@@ -135,7 +137,8 @@ final class Library {
     all().map { item in
       LocalRecord(
         key: item.key, complete: item.complete, variantId: item.variantId, profile: item.profile,
-        audioLanguage: item.audioLanguage, sizeBytes: item.complete ? item.sizeBytes : 0
+        audioLanguage: item.audioLanguage, sizeBytes: item.complete ? item.sizeBytes : 0,
+        contentId: item.contentId
       )
     }
   }

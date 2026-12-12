@@ -32,6 +32,9 @@ pub enum ApiError {
     TooManyAttempts { retry_after_secs: u64 },
     #[error("upstream service error: {0}")]
     Upstream(String),
+    /// The server can't do it right now (no disk space left, still starting up).
+    #[error("{1}")]
+    Unavailable(&'static str, String),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -46,6 +49,9 @@ impl ApiError {
     pub fn conflict(code: &'static str, message: impl Into<String>) -> Self {
         Self::Conflict(code, message.into())
     }
+    pub fn unavailable(code: &'static str, message: impl Into<String>) -> Self {
+        Self::Unavailable(code, message.into())
+    }
 
     fn status_and_code(&self) -> (StatusCode, &'static str) {
         match self {
@@ -57,6 +63,7 @@ impl ApiError {
             Self::Conflict(code, _) => (StatusCode::CONFLICT, code),
             Self::TooManyAttempts { .. } => (StatusCode::TOO_MANY_REQUESTS, "too_many_attempts"),
             Self::Upstream(_) => (StatusCode::BAD_GATEWAY, "upstream_error"),
+            Self::Unavailable(code, _) => (StatusCode::SERVICE_UNAVAILABLE, code),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
     }

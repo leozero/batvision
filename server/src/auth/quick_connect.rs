@@ -29,7 +29,17 @@ struct Request {
     ip: String,
     device: DeviceInfo,
     state: State,
+    requested_at: Instant,
     expires_at: Instant,
+}
+
+/// A pending request, as shown to whoever is about to approve it: it must be the device
+/// in front of them, not one an approval link from someone else points at.
+#[derive(Debug, Clone)]
+pub struct Pending {
+    pub device: DeviceInfo,
+    pub ip: String,
+    pub age: Duration,
 }
 
 /// Outcome of a poll by the waiting device.
@@ -78,10 +88,25 @@ impl QuickConnect {
                 ip: ip.to_owned(),
                 device,
                 state: State::Pending,
+                requested_at: now,
                 expires_at: now + CODE_TTL,
             },
         );
         Some(Started { code, poll_secret })
+    }
+
+    /// The live pending request showing `code`, if any.
+    pub fn inspect(&self, code: &str, now: Instant) -> Option<Pending> {
+        let code = code.trim().to_ascii_uppercase();
+        let requests = self.requests.lock().unwrap();
+        requests
+            .values()
+            .find(|r| r.code == code && r.expires_at > now && r.state == State::Pending)
+            .map(|r| Pending {
+                device: r.device.clone(),
+                ip: r.ip.clone(),
+                age: now.saturating_duration_since(r.requested_at),
+            })
     }
 
     /// Approves the pending request showing `code`. Returns false if no live request matches.
@@ -158,6 +183,22 @@ mod tests {
             matches!(qc.poll(&started.poll_secret, t0), Poll::Expired),
             "consumed"
         );
+    }
+
+    #[test]
+    fn inspect_shows_the_waiting_device() {
+        let qc = QuickConnect::default();
+        let t0 = Instant::now();
+        let started = qc.start(tv(), "10.0.0.1", t0).unwrap();
+        let pending = qc
+            .inspect(&started.code.to_lowercase(), t0 + Duration::from_secs(12))
+            .unwrap();
+        assert_eq!(pending.device.name, "Salon");
+        assert_eq!(pending.ip, "10.0.0.1");
+        assert_eq!(pending.age, Duration::from_secs(12));
+        assert!(qc.approve(&started.code, 1, t0));
+        assert!(qc.inspect(&started.code, t0).is_none(), "no longer pending");
+        assert!(qc.inspect("ZZZZZZ", t0).is_none());
     }
 
     #[test]

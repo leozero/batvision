@@ -357,6 +357,10 @@ pub struct PlanItem {
     pub duration_ms: Option<i64>,
     pub status: DownloadStatus,
     pub variant_id: Option<i64>,
+    /// The encoded file's identity. A variant id alone can come back for another encode
+    /// (a file replaced, its versions deleted): a partial download kept under another
+    /// value is from a different file and must start over.
+    pub content_id: Option<String>,
     /// Encoding progress, 0 to 1.
     pub progress: f64,
     pub size_bytes: Option<i64>,
@@ -518,6 +522,7 @@ pub async fn plan_for_device(
             item,
             status: DownloadStatus::Unavailable,
             variant_id: None,
+            content_id: None,
             progress: 0.0,
             size_bytes: None,
             url: None,
@@ -563,6 +568,7 @@ pub async fn plan_for_device(
                 None => out.status = DownloadStatus::NotRequested,
                 Some(v) => {
                     out.variant_id = Some(v.id);
+                    out.content_id = Some(format!("{}-{}", v.id, v.created_at));
                     out.progress = v.progress;
                     out.size_bytes = v.size_bytes;
                     out.error = v.error;
@@ -640,16 +646,22 @@ pub async fn request(
         .ok_or_else(|| ApiError::conflict("unreadable_file", "the file hasn't been analyzed"))?;
     let variant_id: i64 = sqlx::query_scalar(
         "INSERT INTO variants (media_file_id, profile, codec, audio_index, status, created_at)
-         VALUES (?, ?, ?, NULL, 'queued', ?)
+         VALUES (?1, ?2, ?3, NULL, 'queued', ?4)
          ON CONFLICT (media_file_id, profile, codec, COALESCE(audio_index, -1)) DO UPDATE SET
-           status = CASE WHEN variants.status = 'failed' THEN 'queued' ELSE variants.status END,
-           error = CASE WHEN variants.status = 'failed' THEN NULL ELSE variants.error END
+           status = CASE WHEN variants.status = 'failed' AND COALESCE(variants.finished_at, 0) <= ?5
+                         THEN 'queued' ELSE variants.status END,
+           error = CASE WHEN variants.status = 'failed' AND COALESCE(variants.finished_at, 0) <= ?5
+                        THEN NULL ELSE variants.error END
          RETURNING id",
     )
     .bind(key.media_file_id)
     .bind(key.profile)
     .bind(&key.codec)
     .bind(now())
+    // A failed encode is tried again on request, but not before a pause: devices ask on
+    // every sync, and a failure that lasts (a full disk, a damaged file) kept the GPU busy
+    // failing the same encode in a loop.
+    .bind(now() - crate::downloads::encode::RETRY_FAILED_AFTER_SECS)
     .fetch_one(&state.db)
     .await?;
     sqlx::query(

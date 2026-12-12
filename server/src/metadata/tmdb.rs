@@ -236,19 +236,37 @@ impl TmdbClient {
         query: &[(&str, String)],
     ) -> TmdbResult<T> {
         let _permit = self.limiter.acquire().await.expect("semaphore open");
-        for attempt in 0..3 {
-            let res = self
+        const ATTEMPTS: u32 = 3;
+        let mut last_error = String::new();
+        for attempt in 0..ATTEMPTS {
+            let retries_left = attempt + 1 < ATTEMPTS;
+            // Short outages (a timeout, a 5xx, a dropped connection) are retried with a
+            // growing pause: failing at once left items without metadata until a later scan.
+            let backoff = Duration::from_secs(1 << attempt);
+            let res = match self
                 .http
                 .get(format!("{}{path}", self.api_url))
                 .bearer_auth(&self.token)
                 .query(query)
                 .send()
-                .await?;
+                .await
+            {
+                Ok(res) => res,
+                Err(err)
+                    if retries_left
+                        && (err.is_timeout() || err.is_connect() || err.is_request()) =>
+                {
+                    last_error = err.to_string();
+                    tokio::time::sleep(backoff).await;
+                    continue;
+                }
+                Err(err) => return Err(err.into()),
+            };
             match res.status() {
                 s if s.is_success() => return Ok(res.json().await?),
                 StatusCode::UNAUTHORIZED => return Err(TmdbError::Unauthorized),
                 StatusCode::NOT_FOUND => return Err(TmdbError::NotFound),
-                StatusCode::TOO_MANY_REQUESTS if attempt < 2 => {
+                StatusCode::TOO_MANY_REQUESTS if retries_left => {
                     let wait = res
                         .headers()
                         .get("retry-after")
@@ -256,12 +274,17 @@ impl TmdbClient {
                         .and_then(|v| v.parse().ok())
                         .unwrap_or(1u64)
                         .min(10);
+                    last_error = "rate limited".into();
                     tokio::time::sleep(Duration::from_secs(wait)).await;
+                }
+                s if s.is_server_error() && retries_left => {
+                    last_error = format!("HTTP {s}");
+                    tokio::time::sleep(backoff).await;
                 }
                 s => return Err(TmdbError::Http(format!("{path}: HTTP {s}"))),
             }
         }
-        Err(TmdbError::Http(format!("{path}: rate limited")))
+        Err(TmdbError::Http(format!("{path}: {last_error}")))
     }
 
     pub async fn search_movie(
@@ -434,6 +457,36 @@ mod tests {
         }))
         .unwrap();
         assert!(alone.belongs_to_collection.is_none());
+    }
+
+    #[tokio::test]
+    async fn retries_a_server_error_then_gives_up() {
+        let server = MockServer::start().await;
+        // Fails once, then answers.
+        Mock::given(method("GET"))
+            .and(path("/movie/1"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/movie/1"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({ "id": 1, "title": "Heat" })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/movie/2"))
+            .respond_with(ResponseTemplate::new(502))
+            .expect(3)
+            .mount(&server)
+            .await;
+        let client = TmdbClient::new(&server.uri(), &server.uri(), "tok");
+        assert_eq!(client.movie(1, "fr-FR").await.unwrap().title, "Heat");
+        let err = client.movie(2, "fr-FR").await.unwrap_err();
+        assert!(err.to_string().contains("502"), "{err}");
     }
 
     #[tokio::test]

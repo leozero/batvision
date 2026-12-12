@@ -16,12 +16,19 @@ appId: ${APP_ID}
     commands:
       - hideKeyboard
       - tapOn:
-          id: approve-tv
+          id: inspect-tv
 - runFlow:
     when:
       platform: iOS
     commands:
       - pressKey: Enter
+# The device behind the code is shown before it is let in.
+- extendedWaitUntil:
+    visible:
+      id: tv-pending
+    timeout: 15000
+- tapOn:
+    id: approve-tv
 - extendedWaitUntil:
     visible:
       id: tv-connected

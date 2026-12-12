@@ -33,9 +33,9 @@ import {
 import { api, call, imageUrl, type Schemas } from "../lib/api";
 import { formatBytes } from "../lib/bytes";
 import { desktop, syncDesktop } from "../lib/desktop";
+import { errorText } from "../lib/errors";
 import { episodeCode, languageName } from "../lib/format";
 import { downloadsQuery } from "../lib/queries";
-import { errorText } from "./account/AccountPage";
 
 const PLATFORM_ICON: Record<string, typeof Laptop> = {
   desktop: Laptop,

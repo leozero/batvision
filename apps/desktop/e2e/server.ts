@@ -58,6 +58,8 @@ export class TestServer {
         BATVISION_BIND: `127.0.0.1:${this.port}`,
         BATVISION_DATA_DIR: join(this.root, "data"),
         BATVISION_CACHE_DIR: join(this.root, "cache"),
+        // Whatever room the machine has: no free-space reserve for test transcodes.
+        BATVISION_MIN_FREE_GB: "0",
         BATVISION_MEDIA_DIR: join(this.root, "media"),
         BATVISION_SCAN_INTERVAL_MINUTES: "0",
         BATVISION_SECURE_COOKIES: "false",

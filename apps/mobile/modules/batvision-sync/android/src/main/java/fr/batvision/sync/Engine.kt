@@ -27,6 +27,12 @@ import org.json.JSONObject
 
 private const val TAG = "batvision.sync"
 private val IMAGE_SIZE = mapOf("poster" to "w342", "backdrop" to "w1280", "still" to "w500")
+/** Free space a download leaves on the phone. */
+private const val DISK_RESERVE_BYTES = 1_000_000_000L
+
+/** The first byte of a 206 answer (`Content-Range: bytes 100-199/200`). */
+internal fun rangeStart(contentRange: String?): Long? =
+  contentRange?.let { Regex("^bytes (\\d+)-").find(it) }?.groupValues?.get(1)?.toLongOrNull()
 
 /** What a sync run leaves to do later, for the scheduler. */
 data class Outcome(val waitingForWifi: Boolean, val waitingForCharging: Boolean, val serverBusy: Boolean)
@@ -276,18 +282,38 @@ class Engine private constructor(private val context: Context) {
       key = key, kind = entry.kind, id = entry.id, complete = false, variantId = entry.variantId,
       profile = entry.profile, audioLanguage = entry.audioLanguage, sizeBytes = total ?: 0,
       subtitles = emptyList(), meta = metaFromPlan(entry), positionMs = 0, played = false, positionAt = 0, downloadedAt = null,
+      contentId = entry.contentId,
     )
     library.put(stored)
 
     var offset = if (partial.exists()) partial.length() else 0L
+    // Longer than the file it should become: not a beginning of it.
+    if (total != null && offset > total) {
+      partial.delete()
+      offset = 0
+    }
     current = Current(key, displayTitle(entry), offset, total)
     onDownload(current)
     emit()
+
+    // The phone keeps room for itself (photos, system updates): no download fills it up.
+    if (total != null) {
+      val needed = total - offset + DISK_RESERVE_BYTES
+      if (dir.usableSpace in 1 until needed) {
+        throw IOException("Not enough free space (${(needed + 999_999_999) / 1_000_000_000} GB needed)")
+      }
+    }
 
     if (total == null || offset < total) {
       api.open(entry.url!!, offset).use { response ->
         // The server ignored the range: start over.
         if (offset > 0 && response.code != 206) offset = 0
+        // A range that doesn't start where the partial file ends would leave a hole or a
+        // repeat in the middle of the video: that partial file can't be trusted.
+        if (response.code == 206 && rangeStart(response.header("Content-Range")) != offset) {
+          partial.delete()
+          throw IOException("the server answered another byte range: starting over")
+        }
         val body = response.body ?: throw HttpError(response.code, "empty body")
         FileOutputStream(partial, offset > 0).use { out ->
           val input = body.byteStream()
@@ -341,8 +367,15 @@ class Engine private constructor(private val context: Context) {
     val detail = runCatching { api.detail(entry.kind, entry.id) }.getOrNull()
     val meta = detail?.let { fetchMeta(api, entry, it, dir) } ?: stored.meta
 
+    // Only a file of the announced size becomes the video: a shorter one (a connection
+    // that ended cleanly too early) resumes, a longer one starts over.
+    val received = partial.length()
+    if (total != null && received != total) {
+      if (received > total) partial.delete()
+      throw IOException("downloaded $received bytes of $total")
+    }
     val video = File(dir, VIDEO)
-    partial.renameTo(video)
+    if (!partial.renameTo(video)) throw IOException("could not move the download into place")
     library.put(
       stored.copy(
         complete = true, sizeBytes = video.length(), subtitles = subtitles, meta = meta,

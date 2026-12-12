@@ -21,7 +21,7 @@ import { formatBytes } from "../lib/bytes";
 import { desktop, useDownloadsState, useLocalItem } from "../lib/desktop";
 import { episodeCode } from "../lib/format";
 import { downloadsQuery } from "../lib/queries";
-import { Card } from "../pages/account/AccountPage";
+import { Card } from "./Card";
 import { Badge, Button, Dialog, ErrorText, IconButton, ProgressBar } from "./ui";
 
 /** "Downloaded" on a detail page, when this computer has the item. */

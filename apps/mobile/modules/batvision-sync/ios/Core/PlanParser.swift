@@ -50,7 +50,8 @@ enum PlanParser {
       posterPath: JSONValue.string(o, "poster_path"),
       durationMs: JSONValue.int64(o, "duration_ms"),
       error: JSONValue.string(o, "error"),
-      source: JSONValue.string(o, "source")
+      source: JSONValue.string(o, "source"),
+      contentId: JSONValue.string(o, "content_id")
     )
   }
 }

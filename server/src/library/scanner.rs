@@ -166,8 +166,17 @@ struct ScannedFile {
     subtitles: Vec<(PathBuf, subtitles::Sidecar)>,
 }
 
+/// What a walk of a library folder found.
+struct Walk {
+    /// Files, by path relative to the library folder.
+    files: HashMap<PathBuf, ScannedFile>,
+    /// Folders (relative to the library) that couldn't be read: an `""` entry stands for
+    /// the whole library. What they hold is unknown, not gone.
+    unreadable: Vec<PathBuf>,
+}
+
 /// Lists files under `root` (relative paths), off the async runtime.
-async fn walk(root: PathBuf) -> anyhow::Result<HashMap<PathBuf, ScannedFile>> {
+async fn walk(root: PathBuf) -> anyhow::Result<Walk> {
     tokio::task::spawn_blocking(move || {
         anyhow::ensure!(
             root.is_dir(),
@@ -176,11 +185,20 @@ async fn walk(root: PathBuf) -> anyhow::Result<HashMap<PathBuf, ScannedFile>> {
         );
         let mut files = HashMap::new();
         let mut subtitle_files = Vec::new();
+        let mut unreadable = Vec::new();
         for entry in walkdir::WalkDir::new(&root).follow_links(true) {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(err) => {
                     tracing::warn!(error = %err, "skipping unreadable path");
+                    // A network share's hiccup or a permission change: its videos stay
+                    // as they were rather than being marked missing.
+                    let relative = err
+                        .path()
+                        .and_then(|p| p.strip_prefix(&root).ok())
+                        .map(Path::to_path_buf)
+                        .unwrap_or_default();
+                    unreadable.push(relative);
                     continue;
                 }
             };
@@ -250,9 +268,41 @@ async fn walk(root: PathBuf) -> anyhow::Result<HashMap<PathBuf, ScannedFile>> {
                 file.subtitles.push((subtitle.clone(), sidecar));
             }
         }
-        Ok(files)
+        Ok(Walk { files, unreadable })
     })
     .await?
+}
+
+/// The JSON list of stored paths (`library/relative`) under which nothing may be marked
+/// missing: the folders the walk couldn't read. `""` stands for the whole library.
+fn unreadable_json(library_path: &Path, unreadable: &[PathBuf]) -> anyhow::Result<String> {
+    let paths: Vec<String> = unreadable
+        .iter()
+        .map(|relative| {
+            if relative.as_os_str().is_empty() {
+                String::new()
+            } else {
+                path_str(&library_path.join(relative))
+            }
+        })
+        .collect();
+    Ok(serde_json::to_string(&paths)?)
+}
+
+/// SQL condition, as a string literal: `column` is one of the paths of the JSON list
+/// bound at `param`, or inside one of them (`''` matches everything).
+macro_rules! under_any {
+    ($column:literal, $param:literal) => {
+        concat!(
+            "EXISTS (SELECT 1 FROM json_each(",
+            $param,
+            ") u WHERE u.value = '' OR ",
+            $column,
+            " = u.value OR substr(",
+            $column,
+            ", 1, length(u.value) + 1) = u.value || '/')"
+        )
+    };
 }
 
 fn path_str(path: &Path) -> String {
@@ -337,10 +387,12 @@ async fn sync_movies(
     db: &Db,
     library_id: i64,
     detected: &[DetectedMovie],
-    files: &HashMap<PathBuf, ScannedFile>,
+    walked: &Walk,
     library_path: &Path,
     report: &mut ScanReport,
 ) -> anyhow::Result<()> {
+    let files = &walked.files;
+    let unreadable = unreadable_json(library_path, &walked.unreadable)?;
     let now = now();
     let mut seen_ids = Vec::new();
     let mut seen_files = Vec::new();
@@ -381,25 +433,37 @@ async fn sync_movies(
     }
     report.movies = detected.len();
 
-    let missing = sqlx::query(
-        "UPDATE movies SET missing_since = ? WHERE library_id = ? AND missing_since IS NULL
-         AND id NOT IN (SELECT value FROM json_each(?))",
-    )
+    let missing = sqlx::query(concat!(
+        "UPDATE movies SET missing_since = ?1 WHERE library_id = ?2 AND missing_since IS NULL
+         AND id NOT IN (SELECT value FROM json_each(?3))
+         AND NOT ",
+        under_any!("movies.source_path", "?4"),
+        "
+         AND NOT EXISTS (SELECT 1 FROM media_files mf
+                         WHERE mf.item_kind = 'movie' AND mf.item_id = movies.id AND ",
+        under_any!("mf.path", "?4"),
+        ")",
+    ))
     .bind(now)
     .bind(library_id)
     .bind(serde_json::to_string(&seen_ids)?)
+    .bind(&unreadable)
     .execute(db)
     .await?;
     report.newly_missing += missing.rows_affected();
 
-    sqlx::query(
-        "UPDATE media_files SET missing_since = ? WHERE missing_since IS NULL AND item_kind = 'movie'
-         AND item_id IN (SELECT id FROM movies WHERE library_id = ?)
-         AND path NOT IN (SELECT value FROM json_each(?))",
-    )
+    sqlx::query(concat!(
+        "UPDATE media_files SET missing_since = ?1 WHERE missing_since IS NULL AND item_kind = 'movie'
+         AND item_id IN (SELECT id FROM movies WHERE library_id = ?2)
+         AND path NOT IN (SELECT value FROM json_each(?3))
+         AND NOT ",
+        under_any!("media_files.path", "?4"),
+        "",
+    ))
     .bind(now)
     .bind(library_id)
     .bind(serde_json::to_string(&seen_files)?)
+    .bind(&unreadable)
     .execute(db)
     .await?;
     Ok(())
@@ -409,10 +473,12 @@ async fn sync_series(
     db: &Db,
     library_id: i64,
     detected: &[DetectedSeries],
-    files: &HashMap<PathBuf, ScannedFile>,
+    walked: &Walk,
     library_path: &Path,
     report: &mut ScanReport,
 ) -> anyhow::Result<()> {
+    let files = &walked.files;
+    let unreadable = unreadable_json(library_path, &walked.unreadable)?;
     let now = now();
     let mut seen_series = Vec::new();
     let mut seen_episodes = Vec::new();
@@ -495,36 +561,57 @@ async fn sync_series(
     }
     report.series = detected.len();
 
-    let missing_series = sqlx::query(
-        "UPDATE series SET missing_since = ? WHERE library_id = ? AND missing_since IS NULL
-         AND id NOT IN (SELECT value FROM json_each(?))",
-    )
+    let missing_series = sqlx::query(concat!(
+        "UPDATE series SET missing_since = ?1 WHERE library_id = ?2 AND missing_since IS NULL
+         AND id NOT IN (SELECT value FROM json_each(?3))
+         AND NOT ",
+        under_any!("series.source_path", "?4"),
+        "
+         AND NOT EXISTS (SELECT 1 FROM episodes e JOIN media_files mf
+                           ON mf.item_kind = 'episode' AND mf.item_id = e.id
+                         WHERE e.series_id = series.id AND ",
+        under_any!("mf.path", "?4"),
+        ")",
+    ))
     .bind(now)
     .bind(library_id)
     .bind(serde_json::to_string(&seen_series)?)
+    .bind(&unreadable)
     .execute(db)
     .await?;
-    let missing_episodes = sqlx::query(
-        "UPDATE episodes SET missing_since = ? WHERE missing_since IS NULL
-         AND series_id IN (SELECT id FROM series WHERE library_id = ?)
-         AND id NOT IN (SELECT value FROM json_each(?))",
-    )
+    let missing_episodes = sqlx::query(concat!(
+        "UPDATE episodes SET missing_since = ?1 WHERE missing_since IS NULL
+         AND series_id IN (SELECT id FROM series WHERE library_id = ?2)
+         AND id NOT IN (SELECT value FROM json_each(?3))
+         AND NOT EXISTS (SELECT 1 FROM series s WHERE s.id = episodes.series_id AND ",
+        under_any!("s.source_path", "?4"),
+        ")
+         AND NOT EXISTS (SELECT 1 FROM media_files mf
+                         WHERE mf.item_kind = 'episode' AND mf.item_id = episodes.id AND ",
+        under_any!("mf.path", "?4"),
+        ")",
+    ))
     .bind(now)
     .bind(library_id)
     .bind(serde_json::to_string(&seen_episodes)?)
+    .bind(&unreadable)
     .execute(db)
     .await?;
     report.newly_missing += missing_series.rows_affected() + missing_episodes.rows_affected();
 
-    sqlx::query(
-        "UPDATE media_files SET missing_since = ? WHERE missing_since IS NULL AND item_kind = 'episode'
+    sqlx::query(concat!(
+        "UPDATE media_files SET missing_since = ?1 WHERE missing_since IS NULL AND item_kind = 'episode'
          AND item_id IN (SELECT e.id FROM episodes e JOIN series s ON s.id = e.series_id
-                         WHERE s.library_id = ?)
-         AND path NOT IN (SELECT value FROM json_each(?))",
-    )
+                         WHERE s.library_id = ?2)
+         AND path NOT IN (SELECT value FROM json_each(?3))
+         AND NOT ",
+        under_any!("media_files.path", "?4"),
+        "",
+    ))
     .bind(now)
     .bind(library_id)
     .bind(serde_json::to_string(&seen_files)?)
+    .bind(&unreadable)
     .execute(db)
     .await?;
     Ok(())
@@ -588,13 +675,7 @@ async fn probe_new_files(
         let (id, path, result) = joined?;
         match result {
             Ok(json) => {
-                let duration = media_info::parse(&json).ok().and_then(|i| i.duration_ms);
-                sqlx::query("UPDATE media_files SET probe_json = ?, duration_ms = ? WHERE id = ?")
-                    .bind(&json)
-                    .bind(duration)
-                    .bind(id)
-                    .execute(&state.db)
-                    .await?;
+                store_probe(&state.db, id, &json).await?;
                 report.files_probed += 1;
             }
             Err(err) => {
@@ -611,6 +692,22 @@ async fn probe_new_files(
     Ok(())
 }
 
+/// Saves a file's ffprobe analysis with what is read from it on every play (its duration:
+/// without it, nothing is ever marked played). The scan and a play before the scan got to
+/// the file both go through here.
+pub async fn store_probe(db: &crate::db::Db, media_file_id: i64, json: &str) -> sqlx::Result<()> {
+    let duration = media_info::parse(json).ok().and_then(|i| i.duration_ms);
+    sqlx::query(
+        "UPDATE media_files SET probe_json = ?, duration_ms = ?, probe_error = NULL WHERE id = ?",
+    )
+    .bind(json)
+    .bind(duration)
+    .bind(media_file_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 async fn scan_library(state: &AppState, library_id: i64) -> anyhow::Result<ScanReport> {
     let (kind, path): (String, String) =
         sqlx::query_as("SELECT kind, path FROM libraries WHERE id = ?")
@@ -618,7 +715,15 @@ async fn scan_library(state: &AppState, library_id: i64) -> anyhow::Result<ScanR
             .fetch_one(&state.db)
             .await?;
     let library_path = PathBuf::from(&path);
-    let files = walk(state.config.media_dir.join(&library_path)).await?;
+    let walked = walk(state.config.media_dir.join(&library_path)).await?;
+    if !walked.unreadable.is_empty() {
+        tracing::warn!(
+            library = path,
+            folders = walked.unreadable.len(),
+            "some folders couldn't be read: their videos are left as they were"
+        );
+    }
+    let files = &walked.files;
     if files.is_empty() {
         // A disk that isn't mounted looks like an empty folder. Taking it at its word
         // would mark the whole library missing, and devices would delete their downloads.
@@ -663,7 +768,7 @@ async fn scan_library(state: &AppState, library_id: i64) -> anyhow::Result<ScanR
                 &state.db,
                 library_id,
                 &detected,
-                &files,
+                &walked,
                 &library_path,
                 &mut report,
             )
@@ -675,7 +780,7 @@ async fn scan_library(state: &AppState, library_id: i64) -> anyhow::Result<ScanR
                 &state.db,
                 library_id,
                 &detected,
-                &files,
+                &walked,
                 &library_path,
                 &mut report,
             )

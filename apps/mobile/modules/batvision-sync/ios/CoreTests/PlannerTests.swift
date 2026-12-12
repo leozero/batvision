@@ -104,6 +104,18 @@ final class PlannerTests: XCTestCase {
     XCTAssertEqual(other.remove, ["episode-1"])
   }
 
+  func testDropsAPartialDownloadOfAnotherEncodeThatGotTheSameVariantId() {
+    var wanted = entry(1, "ready")
+    wanted.contentId = "10-2000"
+    func partial(_ contentId: String?) -> [LocalRecord] {
+      [LocalRecord(key: "episode-1", complete: false, variantId: 10, profile: "max", audioLanguage: nil, sizeBytes: 0, contentId: contentId)]
+    }
+    XCTAssertEqual(Planner.decide(plan: [wanted], local: partial("10-2000"), quotaBytes: nil).remove, [])
+    XCTAssertEqual(Planner.decide(plan: [wanted], local: partial("10-1000"), quotaBytes: nil).remove, ["episode-1"])
+    // Kept by an earlier version, without an identity: can't be trusted either.
+    XCTAssertEqual(Planner.decide(plan: [wanted], local: partial(nil), quotaBytes: nil).remove, ["episode-1"])
+  }
+
   func testIgnoresFailedAndUnavailableItems() {
     let d = Planner.decide(plan: [entry(1, "failed"), entry(2, "unavailable")], local: [], quotaBytes: nil)
     XCTAssertEqual(steps(d), [])

@@ -261,6 +261,12 @@ impl std::fmt::Display for Cancelled {
 
 impl std::error::Error for Cancelled {}
 
+/// A failed encode waits this long before a device's request may queue it again.
+pub const RETRY_FAILED_AFTER_SECS: i64 = 30 * 60;
+
+/// Room an encode needs on the cache volume on top of the reserve before it starts.
+const START_HEADROOM: u64 = 5_000_000_000;
+
 pub struct Encoder {
     db: Db,
     root: PathBuf,
@@ -269,6 +275,8 @@ pub struct Encoder {
     wake: Notify,
     slots: Arc<Semaphore>,
     budget_bytes: i64,
+    /// Free space kept on the cache volume (`BATVISION_MIN_FREE_GB`).
+    min_free_bytes: u64,
     /// Encodes in progress, each with what stops its ffmpeg.
     running: Mutex<HashMap<i64, Arc<Notify>>>,
 }
@@ -281,6 +289,7 @@ impl Encoder {
         ffmpeg: PathBuf,
         concurrency: usize,
         budget_bytes: i64,
+        min_free_bytes: u64,
     ) -> Self {
         Self {
             db,
@@ -290,6 +299,7 @@ impl Encoder {
             wake: Notify::new(),
             slots: Arc::new(Semaphore::new(concurrency.max(1))),
             budget_bytes,
+            min_free_bytes,
             running: Mutex::new(HashMap::new()),
         }
     }
@@ -315,9 +325,10 @@ impl Encoder {
         self.budget_bytes
     }
 
-    /// Wakes the workers after a new request.
+    /// Wakes the workers after a new request. A stored permit: a request landing while
+    /// the queue is between "nothing to do" and waiting isn't missed.
     pub fn notify(&self) {
-        self.wake.notify_waiters();
+        self.wake.notify_one();
     }
 
     /// Requeues encodes interrupted by a restart and starts the workers.
@@ -352,21 +363,23 @@ impl Encoder {
                                         variant = id,
                                         "encode cancelled: nobody waits for it"
                                     );
-                                    this.wake.notify_waiters();
+                                    this.notify();
                                     return;
                                 }
                                 tracing::error!(variant = id, error = %format!("{err:#}"), "encode failed");
                                 // The partial file is of no use and isn't counted in the budget.
                                 let _ = tokio::fs::remove_dir_all(this.dir(id)).await;
                                 let _ = sqlx::query(
-                                    "UPDATE variants SET status = 'failed', error = ? WHERE id = ?",
+                                    "UPDATE variants SET status = 'failed', error = ?, finished_at = ?
+                                     WHERE id = ?",
                                 )
                                 .bind(format!("{err:#}").chars().take(500).collect::<String>())
+                                .bind(now())
                                 .bind(id)
                                 .execute(&this.db)
                                 .await;
                             }
-                            this.wake.notify_waiters();
+                            this.notify();
                         });
                     }
                     Ok(None) => {
@@ -446,7 +459,35 @@ impl Encoder {
         }
     }
 
+    /// The next queued encode, unless the cache is full: over its budget (D41) once what
+    /// may be dropped is dropped, or short of disk space. The queue then waits for devices
+    /// to confirm their downloads, which frees their versions.
     async fn claim_next(&self) -> anyhow::Result<Option<i64>> {
+        let queued: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM variants WHERE status = 'queued')")
+                .fetch_one(&self.db)
+                .await?;
+        if !queued {
+            return Ok(None);
+        }
+        self.enforce_budget().await?;
+        let ready: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(size_bytes), 0) FROM variants WHERE status = 'ready'",
+        )
+        .fetch_one(&self.db)
+        .await?;
+        if ready >= self.budget_bytes {
+            tracing::warn!(
+                ready,
+                budget = self.budget_bytes,
+                "encode cache full of versions devices still need: queue paused"
+            );
+            return Ok(None);
+        }
+        if !crate::disk::fits(&self.root, START_HEADROOM, self.min_free_bytes) {
+            tracing::warn!("cache volume low on space: encode queue paused");
+            return Ok(None);
+        }
         Ok(sqlx::query_scalar(
             "UPDATE variants SET status = 'encoding', progress = 0
              WHERE id = (SELECT id FROM variants WHERE status = 'queued' ORDER BY created_at, id LIMIT 1)

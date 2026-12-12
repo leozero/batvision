@@ -130,6 +130,25 @@ describe("decide", () => {
     expect(other.remove).toEqual(["episode-1"]);
   });
 
+  it("drops a partial file of another encode that got the same variant id", () => {
+    const plan = [entry(1, "ready", { content_id: "10-2000" })];
+    const sameEncode = decide(
+      plan,
+      new Map([local(1, { complete: false, contentId: "10-2000", sizeBytes: 100 })]),
+      null,
+    );
+    expect(sameEncode.remove).toEqual([]);
+    const reused = decide(
+      plan,
+      new Map([local(1, { complete: false, contentId: "10-1000", sizeBytes: 100 })]),
+      null,
+    );
+    expect(reused.remove).toEqual(["episode-1"]);
+    // Kept by an earlier version, without an identity: can't be trusted either.
+    const unknown = decide(plan, new Map([local(1, { complete: false, sizeBytes: 100 })]), null);
+    expect(unknown.remove).toEqual(["episode-1"]);
+  });
+
   it("ignores failed and unavailable items", () => {
     const d = decide([entry(1, "failed"), entry(2, "unavailable")], new Map(), null);
     expect(d.actions).toEqual([]);

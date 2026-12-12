@@ -40,11 +40,16 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
-    if let Some((username, password)) = state.reset_locked_out_admin().await? {
-        tracing::warn!(
+    match state.reset_locked_out_admin().await? {
+        batvision_server::ResetAdmin::NotAsked => {}
+        batvision_server::ResetAdmin::Done { username, password } => tracing::warn!(
             "BATVISION_RESET_ADMIN: {username} now has the temporary password {password} and no \
-             second factor. Remove the variable, or the account is reset again at the next start"
-        );
+             second factor. Remove the variable once signed in"
+        ),
+        batvision_server::ResetAdmin::AlreadyDone(username) => tracing::warn!(
+            "BATVISION_RESET_ADMIN: {username} was already reset at an earlier start, left alone. \
+             Remove the variable; to reset again, start once without it, then set it back"
+        ),
     }
 
     let probe_state = state.clone();

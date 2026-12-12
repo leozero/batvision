@@ -386,9 +386,12 @@ pub async fn refresh_series(
         None
     };
     let main = &shows[0].1;
+    // `metadata_updated_at` is written last, once the seasons are in: a TMDB error on a
+    // season leaves the series due for the next scan, not "fresh" for a month with
+    // episodes left without titles.
     sqlx::query(
         "UPDATE series SET tmdb_id = ?, first_air_date = ?, poster_path = ?, backdrop_path = ?,
-         original_language = ?, metadata_updated_at = ? WHERE id = ?",
+         original_language = ? WHERE id = ?",
     )
     .bind(tmdb_id)
     .bind(main.first_air_date.as_deref().filter(|d| !d.is_empty()))
@@ -399,7 +402,6 @@ pub async fn refresh_series(
             .as_deref()
             .and_then(normalize_language),
     )
-    .bind(now())
     .bind(series_id)
     .execute(db)
     .await?;
@@ -530,6 +532,11 @@ pub async fn refresh_series(
             }
         }
     }
+    sqlx::query("UPDATE series SET metadata_updated_at = ? WHERE id = ?")
+        .bind(now())
+        .bind(series_id)
+        .execute(db)
+        .await?;
     Ok(true)
 }
 
