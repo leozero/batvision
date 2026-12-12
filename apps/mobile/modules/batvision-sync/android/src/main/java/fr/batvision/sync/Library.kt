@@ -43,6 +43,8 @@ data class StoredItem(
   /** Unix seconds of the last local or server position update. */
   val positionAt: Long,
   val downloadedAt: Long?,
+  /** The plan's `content_id` of the file this was downloaded from. */
+  val contentId: String? = null,
 )
 
 /** What's downloaded, in `<folder>/batvision.json`, one sub-folder per item (as on desktop). */
@@ -109,7 +111,7 @@ class Library(folder: File) {
   @Synchronized
   fun records(): Map<String, LocalRecord> = items.values.associate { item ->
     val size = if (item.complete) item.sizeBytes else File(dir(item.key), PARTIAL).let { if (it.exists()) it.length() else 0L }
-    item.key to LocalRecord(item.key, item.complete, item.variantId, item.profile, item.audioLanguage, size)
+    item.key to LocalRecord(item.key, item.complete, item.variantId, item.profile, item.audioLanguage, size, item.contentId)
   }
 
   fun usedBytes() = records().values.sumOf { it.sizeBytes }
@@ -157,6 +159,7 @@ class Library(folder: File) {
         .put("durationMs", i.meta.durationMs ?: JSONObject.NULL))
       .put("positionMs", i.positionMs).put("played", i.played).put("positionAt", i.positionAt)
       .put("downloadedAt", i.downloadedAt ?: JSONObject.NULL)
+      .put("contentId", i.contentId ?: JSONObject.NULL)
 
     fun fromJson(o: JSONObject): StoredItem {
       val subs = o.optJSONArray("subtitles") ?: JSONArray()
@@ -189,6 +192,7 @@ class Library(folder: File) {
         played = o.optBoolean("played"),
         positionAt = o.optLong("positionAt"),
         downloadedAt = o.long("downloadedAt"),
+        contentId = o.str("contentId"),
       )
     }
   }

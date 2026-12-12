@@ -26,6 +26,8 @@ data class PlanEntry(
   val error: String? = null,
   /** `manual`, `rolling`, `season` or `watchlist`: what cancelling removes (D74). */
   val source: String? = null,
+  /** The encoded file's identity: a partial file kept under another one is from another encode. */
+  val contentId: String? = null,
 ) {
   val key get() = itemKey(kind, id)
 }
@@ -40,6 +42,8 @@ data class LocalRecord(
   val audioLanguage: String?,
   /** Bytes on disk. */
   val sizeBytes: Long,
+  /** Its `content_id`: variant ids can be reused by a later encode. */
+  val contentId: String? = null,
 )
 
 sealed interface Action {
@@ -131,8 +135,13 @@ object Planner {
     val remove = local.values.filter { l ->
       if (l.key !in kept) return@filter true
       val entry = plan.firstOrNull { it.key == l.key } ?: return@filter true
-      // A stale copy (other profile or audio) or a partial file of another variant.
-      if (l.complete) !matches(l, entry) else l.variantId != entry.variantId
+      // A stale copy (other profile or audio) or a partial file of another variant, or of
+      // another encode that got the same variant id: appending to it would join two files.
+      if (l.complete) {
+        !matches(l, entry)
+      } else {
+        l.variantId != entry.variantId || (entry.contentId != null && l.contentId != entry.contentId)
+      }
     }.map { it.key }
 
     return Decision(requests + downloads, remove, overQuota, used)

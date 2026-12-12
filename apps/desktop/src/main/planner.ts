@@ -19,6 +19,8 @@ export interface PlanEntry {
   keep_until?: number | null;
   status: string;
   variant_id?: number | null;
+  /** The encoded file's identity: a partial file kept under another one is from another encode. */
+  content_id?: string | null;
   progress: number;
   size_bytes?: number | null;
   url?: string | null;
@@ -41,6 +43,8 @@ export interface LocalRecord {
   complete: boolean;
   /** The variant the file (or partial file) comes from. */
   variantId: number | null;
+  /** Its `content_id`: variant ids can be reused by a later encode. */
+  contentId?: string | null;
   profile: string;
   audioLanguage: string | null;
   /** Bytes on disk. */
@@ -146,8 +150,13 @@ export function decide(
       if (!kept.has(l.key)) return true;
       const entry = plan.find((e) => itemKey(e.kind, e.id) === l.key);
       if (!entry) return true;
-      // A stale copy (other profile or audio) or a partial file of another variant.
-      return l.complete ? !matches(l, entry) : l.variantId !== (entry.variant_id ?? null);
+      // A stale copy (other profile or audio) or a partial file of another variant, or of
+      // another encode that got the same variant id: appending to it would join two files.
+      if (l.complete) return !matches(l, entry);
+      return (
+        l.variantId !== (entry.variant_id ?? null) ||
+        (!!entry.content_id && l.contentId !== entry.content_id)
+      );
     })
     .map((l) => l.key);
 

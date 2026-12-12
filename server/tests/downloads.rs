@@ -922,6 +922,13 @@ async fn request_encode_download_confirm_and_cache_cleanup() {
     let url = item["url"].as_str().unwrap().to_owned();
     let size = item["size_bytes"].as_i64().unwrap();
     assert!(size > 1000);
+    // What a resumed download checks its partial file against.
+    assert!(
+        item["content_id"]
+            .as_str()
+            .is_some_and(|c| c.starts_with(&format!("{variant}-"))),
+        "{item}"
+    );
 
     // Resumable download.
     let (status, headers, _) = f

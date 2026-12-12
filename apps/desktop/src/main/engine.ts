@@ -1,5 +1,13 @@
 import { EventEmitter } from "node:events";
-import { createWriteStream, existsSync, renameSync, statSync, writeFileSync } from "node:fs";
+import {
+  createWriteStream,
+  existsSync,
+  renameSync,
+  rmSync,
+  statfsSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -13,6 +21,31 @@ const SYNC_EVERY_MS = 30 * 60_000;
 /** While the server is encoding something for us. */
 const SYNC_WAITING_MS = Number(process.env.BATVISION_SYNC_WAITING_MS) || 60_000;
 const META_IMAGE_SIZE = { poster: "w342", backdrop: "w1280", still: "w500" } as const;
+/** Free space a download leaves on the disk: the default folder is on the system disk. */
+const DISK_RESERVE_BYTES = 2_000_000_000;
+
+/** The disk can't hold the rest of the file and the reserve. */
+export class NoSpace extends Error {
+  constructor(needed: number) {
+    super(`Not enough free disk space (${Math.ceil(needed / 1e9)} GB needed)`);
+  }
+}
+
+/** Bytes free on the disk holding `dir`, or `null` when it can't be told. */
+function freeBytes(dir: string): number | null {
+  try {
+    const stats = statfsSync(dir);
+    return Number(stats.bavail) * Number(stats.bsize);
+  } catch {
+    return null;
+  }
+}
+
+/** The first byte of a 206 answer (`Content-Range: bytes 100-199/200`). */
+function rangeStart(response: Response): number | null {
+  const match = /^bytes (\d+)-/.exec(response.headers.get("content-range") ?? "");
+  return match ? Number(match[1]) : null;
+}
 
 interface DownloadPlan {
   settings: { quota_bytes?: number | null };
@@ -63,6 +96,8 @@ export class Engine extends EventEmitter {
   private loop: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
   private lastEmit = 0;
+  /** The library was checked to belong to the signed-in account on this server. */
+  private ownerChecked = false;
 
   constructor(
     private config: Config,
@@ -185,6 +220,7 @@ export class Engine extends EventEmitter {
   /** Signed out: nothing to sync until the next sign-in. */
   reset() {
     this.abort?.abort();
+    this.ownerChecked = false;
     this.plan = [];
     this.decision = null;
     this.failed.clear();
@@ -249,6 +285,7 @@ export class Engine extends EventEmitter {
     this.syncing = true;
     this.emitState();
     try {
+      await this.checkOwner();
       await this.flushProgress();
       const av1 = this.config.av1;
       const plan = await this.server.json<DownloadPlan>(
@@ -277,6 +314,26 @@ export class Engine extends EventEmitter {
       this.syncAgain = false;
       await this.refresh();
     }
+  }
+
+  /**
+   * The files and the offline progress belong to one account on one server. Signed in
+   * as someone else (or elsewhere), keeping them would play another server's movie under
+   * this one's id, and send the previous account's progress to this one.
+   */
+  private async checkOwner() {
+    if (this.ownerChecked) return;
+    const me = await this.server.json<{ id: number }>("/api/me");
+    const owner = `${this.config.server}#${me.id}`;
+    if (this.library.owner !== null && this.library.owner !== owner) {
+      console.warn("downloads belong to another account or server: removed");
+      this.abort?.abort();
+      await this.loop;
+      this.library.clear();
+      this.config.clearProgress();
+    }
+    if (this.library.owner !== owner) this.library.setOwner(owner);
+    this.ownerChecked = true;
   }
 
   private noteError(e: unknown) {
@@ -390,6 +447,7 @@ export class Engine extends EventEmitter {
       id: entry.id,
       complete: false,
       variantId: entry.variant_id ?? null,
+      contentId: entry.content_id ?? null,
       profile: entry.profile,
       audioLanguage: entry.audio_language ?? null,
       sizeBytes: total ?? 0,
@@ -405,8 +463,19 @@ export class Engine extends EventEmitter {
     this.abort = new AbortController();
     const signal = this.abort.signal;
     let offset = existsSync(partial) ? statSync(partial).size : 0;
+    // Longer than the file it should become: not a beginning of it.
+    if (total !== null && offset > total) {
+      rmSync(partial, { force: true });
+      offset = 0;
+    }
     this.downloading = { key, received: offset, total };
     this.emitState();
+
+    if (total !== null) {
+      const needed = total - offset + DISK_RESERVE_BYTES;
+      const free = freeBytes(dir);
+      if (free !== null && free < needed) throw new NoSpace(needed);
+    }
 
     if (total === null || offset < total) {
       const response = await this.server.fetch(
@@ -418,6 +487,13 @@ export class Engine extends EventEmitter {
       if (!response.ok || !response.body) throw new HttpError(response.status, "download failed");
       // The server ignored the range: start over.
       if (offset > 0 && response.status !== 206) offset = 0;
+      // A range that doesn't start where the partial file ends would leave a hole or a
+      // repeat in the middle of the video: that partial file can't be trusted.
+      if (response.status === 206 && rangeStart(response) !== offset) {
+        await response.body.cancel().catch(() => {});
+        rmSync(partial, { force: true });
+        throw new Error("the server answered another byte range: starting over");
+      }
       const out = createWriteStream(partial, { flags: offset > 0 ? "a" : "w" });
       const body = Readable.fromWeb(response.body as import("node:stream/web").ReadableStream);
       let received = offset;
@@ -458,6 +534,13 @@ export class Engine extends EventEmitter {
       return null;
     });
 
+    // Only a file of the announced size becomes the video: a shorter one (a connection
+    // that ended cleanly too early) resumes, a longer one starts over.
+    const received = statSync(partial).size;
+    if (total !== null && received !== total) {
+      if (received > total) rmSync(partial, { force: true });
+      throw new Error(`downloaded ${received} bytes of ${total}`);
+    }
     renameSync(partial, join(dir, VIDEO));
     const size = statSync(join(dir, VIDEO)).size;
     this.library.put({

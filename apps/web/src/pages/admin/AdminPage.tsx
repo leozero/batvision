@@ -17,6 +17,7 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Card } from "../../components/Card";
 import {
   Badge,
   Button,
@@ -34,6 +35,7 @@ import {
 import { ApiError, api, call, type Schemas } from "../../lib/api";
 import { formatBytes } from "../../lib/bytes";
 import { copyText } from "../../lib/clipboard";
+import { errorText } from "../../lib/errors";
 import {
   encodesQuery,
   invalidateLibrary,
@@ -45,7 +47,6 @@ import {
   trickplayAdminQuery,
   usersQuery,
 } from "../../lib/queries";
-import { Card, errorText } from "../account/AccountPage";
 
 export function AdminPage() {
   const { t } = useTranslation();

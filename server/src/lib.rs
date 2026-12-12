@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod disk;
 pub mod downloads;
 pub mod error;
 pub mod ffmpeg;
@@ -38,6 +39,19 @@ use crate::{
     playback::{signing::MediaSigner, transcode::TranscodeManager, trickplay::Trickplay},
 };
 
+/// What `BATVISION_RESET_ADMIN` did at startup.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResetAdmin {
+    NotAsked,
+    /// The account now has this temporary password and no second factor.
+    Done {
+        username: String,
+        password: String,
+    },
+    /// Already applied at an earlier start: left alone.
+    AlreadyDone(String),
+}
+
 #[derive(OpenApi)]
 #[openapi(
     info(title = "BatVision", license(name = "AGPL-3.0-only")),
@@ -54,6 +68,7 @@ use crate::{
         routes::auth::accept_invitation,
         routes::auth::quick_connect_start,
         routes::auth::quick_connect_poll,
+        routes::auth::quick_connect_inspect,
         routes::auth::quick_connect_approve,
         routes::me::get_me,
         routes::me::update_me,
@@ -185,6 +200,7 @@ impl AppState {
         let transcodes = Arc::new(TranscodeManager::new(
             config.cache_dir.join("transcodes"),
             config.ffmpeg.clone(),
+            config.min_free_bytes(),
         ));
         let encoder = Arc::new(Encoder::new(
             db.clone(),
@@ -193,6 +209,7 @@ impl AppState {
             config.ffmpeg.clone(),
             config.encode_concurrency,
             (config.encode_cache_gb as i64) * 1_000_000_000,
+            config.min_free_bytes(),
         ));
         let ffmpeg = Arc::new(RwLock::new(None));
         let trickplay = Arc::new(Trickplay::new(
@@ -235,10 +252,26 @@ impl AppState {
     /// `BATVISION_RESET_ADMIN=<username>`: the way back in for an administrator nobody
     /// else can help (the only one, without phone or recovery codes). Gives the account
     /// a temporary password and removes its second factor; returns that password.
-    pub async fn reset_locked_out_admin(&self) -> anyhow::Result<Option<(String, String)>> {
+    ///
+    /// Applied once per value: a variable left set doesn't reset the account at every
+    /// restart (with a new password in the logs each time). To reset the same account
+    /// again, start once without the variable.
+    pub async fn reset_locked_out_admin(&self) -> anyhow::Result<ResetAdmin> {
+        let applied: Option<String> =
+            sqlx::query_scalar("SELECT value FROM server_state WHERE key = 'reset_admin'")
+                .fetch_optional(&self.db)
+                .await?;
         let Some(username) = &self.config.reset_admin else {
-            return Ok(None);
+            if applied.is_some() {
+                sqlx::query("DELETE FROM server_state WHERE key = 'reset_admin'")
+                    .execute(&self.db)
+                    .await?;
+            }
+            return Ok(ResetAdmin::NotAsked);
         };
+        if applied.as_deref() == Some(username.trim()) {
+            return Ok(ResetAdmin::AlreadyDone(username.clone()));
+        }
         let id: Option<i64> =
             sqlx::query_scalar("SELECT id FROM users WHERE username = ? AND role = 'admin'")
                 .bind(username)
@@ -249,7 +282,17 @@ impl AppState {
         })?;
         let password = auth::reset_password(&self.db, id).await?;
         auth::reset_totp(&self.db, id).await?;
-        Ok(Some((username.clone(), password)))
+        sqlx::query(
+            "INSERT INTO server_state (key, value) VALUES ('reset_admin', ?)
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(username.trim())
+        .execute(&self.db)
+        .await?;
+        Ok(ResetAdmin::Done {
+            username: username.clone(),
+            password,
+        })
     }
 }
 
@@ -268,6 +311,10 @@ pub fn app(state: AppState) -> Router {
         .route("/auth/invitations/accept", post(auth::accept_invitation))
         .route("/auth/quick-connect/start", post(auth::quick_connect_start))
         .route("/auth/quick-connect/poll", post(auth::quick_connect_poll))
+        .route(
+            "/auth/quick-connect/inspect",
+            post(auth::quick_connect_inspect),
+        )
         .route(
             "/auth/quick-connect/approve",
             post(auth::quick_connect_approve),

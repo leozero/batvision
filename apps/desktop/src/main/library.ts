@@ -21,6 +21,8 @@ export interface StoredItem {
   id: number;
   complete: boolean;
   variantId: number | null;
+  /** The plan's `content_id` of the file this was downloaded from. */
+  contentId?: string | null;
   profile: string;
   audioLanguage: string | null;
   /** Final size (complete) or expected size (partial). */
@@ -37,13 +39,20 @@ export interface StoredItem {
 /** What's downloaded, in `<folder>/batvision.json`, one sub-folder per item. */
 export class Library {
   private items = new Map<string, StoredItem>();
+  /** `<server origin>#<user id>` the files were downloaded for; `null` before the first
+   * sign-in of a library made by an earlier version. */
+  owner: string | null = null;
 
   constructor(public folder: string) {
     this.load();
   }
 
   private load() {
-    const data = readJson<{ items: StoredItem[] }>(join(this.folder, MANIFEST), { items: [] });
+    const data = readJson<{ owner?: string | null; items: StoredItem[] }>(
+      join(this.folder, MANIFEST),
+      { items: [] },
+    );
+    this.owner = data.owner ?? null;
     this.items = new Map(data.items.map((i) => [i.key, i]));
     // Forget items whose files were deleted by hand.
     for (const item of this.items.values()) {
@@ -53,7 +62,19 @@ export class Library {
   }
 
   save() {
-    writeJson(join(this.folder, MANIFEST), { items: [...this.items.values()] });
+    writeJson(join(this.folder, MANIFEST), { owner: this.owner, items: [...this.items.values()] });
+  }
+
+  setOwner(owner: string) {
+    this.owner = owner;
+    this.save();
+  }
+
+  /** Deletes every item: they belong to another account or server. */
+  clear() {
+    for (const key of this.items.keys()) rmSync(this.dir(key), { recursive: true, force: true });
+    this.items.clear();
+    this.save();
   }
 
   all() {
@@ -110,6 +131,7 @@ export class Library {
         key: item.key,
         complete: item.complete,
         variantId: item.variantId,
+        contentId: item.contentId ?? null,
         profile: item.profile,
         audioLanguage: item.audioLanguage,
         sizeBytes: size,

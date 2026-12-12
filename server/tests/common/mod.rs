@@ -21,6 +21,8 @@ pub struct TestApp {
 pub fn test_config() -> Config {
     let mut config = Config::from_lookup(|_| None).unwrap();
     config.trust_proxy = true;
+    // Whatever room the machine running the tests has left.
+    config.min_free_gb = 0;
     config
 }
 

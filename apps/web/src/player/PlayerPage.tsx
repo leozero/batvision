@@ -33,6 +33,7 @@ import { cx, IconButton, Spinner } from "../components/ui";
 import { ApiError, api, call, type Schemas } from "../lib/api";
 import { formatBytes } from "../lib/bytes";
 import { desktop, localPlaybackQuery } from "../lib/desktop";
+import { errorText } from "../lib/errors";
 import { episodeCode, formatClock, languageName, sameLanguage } from "../lib/format";
 import {
   episodeQuery,
@@ -185,6 +186,14 @@ export function PlayerPage() {
   const localPending = !!desktop && localQuery.isPending;
   const localRef = useRef(local);
   localRef.current = local;
+  // `?restart=true` applies until a stream of this item started: a later start (a new
+  // session after a network loss) resumes where the viewer is, not at 0:00.
+  const restartRef = useRef(false);
+  const restartFor = useRef("");
+  if (restartFor.current !== `${kind}:${id}:${restart}`) {
+    restartFor.current = `${kind}:${id}:${restart}`;
+    restartRef.current = !!restart;
+  }
 
   const movie = useQuery({ ...movieQuery(id), enabled: kind === "movie" && !offlineRoute });
   const episode = useQuery({ ...episodeQuery(id), enabled: kind === "episode" && !offlineRoute });
@@ -277,11 +286,18 @@ export function PlayerPage() {
   // ---- Session ---------------------------------------------------------------------------
   // Counts the calls to `start`: only the answer to the latest one is used.
   const startSeq = useRef(0);
+  // Read through refs, not dependencies: a new `t` (the profile refetched on returning to
+  // the tab) or a refetched local copy must not start the stream over.
+  const tRef = useRef(t);
+  tRef.current = t;
   const start = useCallback(
     async (opts: StartOptions = {}) => {
       if (localPending) return;
       startSeq.current += 1;
       const seq = startSeq.current;
+      const restart = restartRef.current;
+      const local = localRef.current;
+      const t = tRef.current;
       setError(null);
       if (local) {
         // Same file (new subtitles): nothing reloads, so no `canplay` would end the spinner.
@@ -336,16 +352,20 @@ export function PlayerPage() {
         setInfo(next);
       } catch (e) {
         if (seq !== startSeq.current) return;
-        setError(e instanceof ApiError ? e.message : t("player.error"));
+        setError(e instanceof ApiError ? errorText(t, e) : t("player.error"));
         setWaiting(false);
       }
     },
-    [kind, id, capabilities, restart, t, local, localPending, offlineRoute],
+    [kind, id, capabilities, localPending, offlineRoute],
   );
 
   useEffect(() => {
     void start();
   }, [start]);
+  // Once a stream of the item is set up, `?restart=true` has been honoured.
+  useEffect(() => {
+    if (info) restartRef.current = false;
+  }, [info]);
 
   // Whether the current stream already asked for a new session after losing its own.
   const resumed = useRef(false);

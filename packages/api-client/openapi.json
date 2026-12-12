@@ -1089,6 +1089,59 @@
         ]
       }
     },
+    "/api/auth/quick-connect/inspect": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Which device a code would sign in: approving signs it in as the caller, so the caller\nfirst checks it is the one in front of them (a link with a code can come from anyone).",
+        "operationId": "quick_connect_inspect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuickConnectApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuickConnectRequestInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/auth/quick-connect/poll": {
       "post": {
         "tags": [
@@ -5066,6 +5119,13 @@
               "subtitles"
             ],
             "properties": {
+              "content_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The encoded file's identity. A variant id alone can come back for another encode\n(a file replaced, its versions deleted): a partial download kept under another\nvalue is from a different file and must start over."
+              },
               "duration_ms": {
                 "type": [
                   "integer",
@@ -5575,6 +5635,33 @@
         "properties": {
           "poll_secret": {
             "type": "string"
+          }
+        }
+      },
+      "QuickConnectRequestInfo": {
+        "type": "object",
+        "description": "The device waiting behind a quick connect code, shown before approving it.",
+        "required": [
+          "device_name",
+          "platform",
+          "ip",
+          "requested_secs_ago"
+        ],
+        "properties": {
+          "device_name": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string",
+            "description": "Address the request came from."
+          },
+          "platform": {
+            "$ref": "#/components/schemas/Platform"
+          },
+          "requested_secs_ago": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },

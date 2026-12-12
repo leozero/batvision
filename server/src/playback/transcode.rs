@@ -19,6 +19,14 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Once ffmpeg is done the player has the whole playlist and may fetch nothing for as
 /// long as it's paused: the files only cost disk, so they wait much longer.
 const FINISHED_IDLE_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
+/// Room a new session needs on top of the reserve: a few minutes of a high-bitrate stream.
+const START_HEADROOM: u64 = 2_000_000_000;
+
+/// No session could start: the cache volume is down to its reserve, even after evicting
+/// the finished sessions.
+#[derive(Debug, thiserror::Error)]
+#[error("not enough disk space for a new transcode")]
+pub struct NoSpace;
 
 /// Which H.264 encoder to use when the video must be re-encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +51,10 @@ pub struct TranscodeJob {
 
 /// Output size for a source scaled to `height` (even width, like `scale=-2:h`).
 fn scaled_size(width: i64, height: i64, target: i64) -> (i64, i64) {
+    // ffprobe may report 0 (a damaged stream): keep 16:9 rather than divide by it.
+    if height <= 0 || width <= 0 {
+        return ((target * 16 / 9 / 2 * 2).max(2), target);
+    }
     let w = (width as f64 * target as f64 / height as f64 / 2.0).round() as i64 * 2;
     (w.max(2), target)
 }
@@ -270,15 +282,22 @@ struct Session {
 pub struct TranscodeManager {
     root: PathBuf,
     ffmpeg: PathBuf,
+    /// Free space kept on the cache volume (`BATVISION_MIN_FREE_GB`).
+    min_free_bytes: u64,
     sessions: Mutex<HashMap<String, Session>>,
+    /// Held for a whole `start`: two quick starts for one device (a double tap, a quality
+    /// switch) would otherwise both see no previous session and leave two ffmpeg running.
+    starting: Mutex<()>,
 }
 
 impl TranscodeManager {
-    pub fn new(root: PathBuf, ffmpeg: PathBuf) -> Self {
+    pub fn new(root: PathBuf, ffmpeg: PathBuf, min_free_bytes: u64) -> Self {
         Self {
             root,
             ffmpeg,
+            min_free_bytes,
             sessions: Mutex::new(HashMap::new()),
+            starting: Mutex::new(()),
         }
     }
 
@@ -287,13 +306,15 @@ impl TranscodeManager {
         let _ = std::fs::remove_dir_all(&self.root);
     }
 
-    /// Starts a session for `device_id`, stopping its previous one. Returns its id.
+    /// Starts a session for `device_id`, stopping its previous one. Returns its id, or a
+    /// [`NoSpace`] error when the cache volume is full.
     pub fn start(
         &self,
         device_id: i64,
         job: &TranscodeJob,
         source_height: Option<i64>,
     ) -> anyhow::Result<String> {
+        let _starting = self.starting.lock().unwrap();
         let previous: Vec<String> = self
             .sessions
             .lock()
@@ -304,6 +325,9 @@ impl TranscodeManager {
             .collect();
         for id in previous {
             self.stop(&id);
+        }
+        if !self.make_room(START_HEADROOM) {
+            return Err(NoSpace.into());
         }
 
         // The id is the only credential for the segments: make it unguessable.
@@ -410,10 +434,72 @@ impl TranscodeManager {
         }
     }
 
+    /// Stops a session and deletes its files. The deletion (thousands of segments) runs
+    /// in the background, once ffmpeg is gone, without holding the sessions' lock.
     pub fn stop(&self, id: &str) {
-        if let Some(mut session) = self.sessions.lock().unwrap().remove(id) {
-            let _ = session.child.start_kill();
-            let _ = std::fs::remove_dir_all(&session.dir);
+        let removed = self.sessions.lock().unwrap().remove(id);
+        let Some(mut session) = removed else {
+            return;
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(async move {
+                    let _ = session.child.kill().await;
+                    let _ = tokio::fs::remove_dir_all(&session.dir).await;
+                });
+            }
+            Err(_) => {
+                let _ = session.child.start_kill();
+                let _ = std::fs::remove_dir_all(&session.dir);
+            }
+        }
+    }
+
+    /// Frees the cache volume until `needed` bytes fit above the reserve, by deleting the
+    /// finished sessions least recently used first: their players have what they fetched
+    /// and ask for a new session if they come back. Returns whether it fits.
+    fn make_room(&self, needed: u64) -> bool {
+        loop {
+            if crate::disk::fits(&self.root, needed, self.min_free_bytes) {
+                return true;
+            }
+            let victim = {
+                let mut sessions = self.sessions.lock().unwrap();
+                sessions
+                    .iter_mut()
+                    .filter_map(|(id, s)| {
+                        let finished = !matches!(s.child.try_wait(), Ok(None));
+                        finished.then(|| (id.clone(), s.last_access))
+                    })
+                    .min_by_key(|(_, at)| *at)
+                    .map(|(id, _)| id)
+            };
+            let Some(id) = victim else {
+                return false;
+            };
+            tracing::warn!(session = %&id[..8], "cache volume low on space: deleting a finished transcode");
+            // ffmpeg is done: the files can go now, so the next check sees the room.
+            let removed = self.sessions.lock().unwrap().remove(&id);
+            if let Some(session) = removed {
+                let _ = std::fs::remove_dir_all(&session.dir);
+            }
+        }
+    }
+
+    /// Below the reserve with no finished session left to delete, a running one must go:
+    /// the least recently fetched. Its player asks for a new session, refused until there
+    /// is room again, rather than the disk filling up under the database.
+    fn stop_one_running(&self) {
+        let victim = self
+            .sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .min_by_key(|(_, s)| s.last_access)
+            .map(|(id, _)| id.clone());
+        if let Some(id) = victim {
+            tracing::error!(session = %&id[..8], "cache volume full: stopping a running transcode");
+            self.stop(&id);
         }
     }
 
@@ -445,6 +531,10 @@ impl TranscodeManager {
                 for id in idle {
                     tracing::info!(session = %&id[..8], "stopping idle transcode");
                     self.stop(&id);
+                }
+                // A copied stream is written at disk speed: a 40 GB remux lands in minutes.
+                if !self.make_room(0) {
+                    self.stop_one_running();
                 }
             }
         });

@@ -125,6 +125,12 @@ export class Config {
     this.save();
   }
 
+  /** Drops every record: they were made under another account. */
+  clearProgress() {
+    this.data.pendingProgress = [];
+    this.save();
+  }
+
   /** Drops the records that were sent (unless a newer one arrived meanwhile). */
   removeProgress(sent: readonly PendingProgress[]) {
     this.data.pendingProgress = this.data.pendingProgress.filter((p) => !sent.includes(p));

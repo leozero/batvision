@@ -137,6 +137,7 @@ class Api(private val server: String, private val token: String) {
         durationMs = o.long("duration_ms"),
         error = o.str("error"),
         source = o.str("source"),
+        contentId = o.str("content_id"),
       )
     }
   }

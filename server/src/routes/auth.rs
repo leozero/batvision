@@ -413,6 +413,47 @@ pub struct QuickConnectApproveRequest {
     pub code: String,
 }
 
+/// The device waiting behind a quick connect code, shown before approving it.
+#[derive(Serialize, ToSchema)]
+pub struct QuickConnectRequestInfo {
+    pub device_name: String,
+    pub platform: auth::Platform,
+    /// Address the request came from.
+    pub ip: String,
+    pub requested_secs_ago: u64,
+}
+
+/// Which device a code would sign in: approving signs it in as the caller, so the caller
+/// first checks it is the one in front of them (a link with a code can come from anyone).
+#[utoipa::path(post, path = "/api/auth/quick-connect/inspect", tag = "auth",
+    security(("bearer" = [])), request_body = QuickConnectApproveRequest,
+    responses(
+        (status = 200, body = QuickConnectRequestInfo),
+        (status = 404, body = crate::error::ErrorBody),
+        (status = 429, body = crate::error::ErrorBody)))]
+pub async fn quick_connect_inspect(
+    State(state): State<AppState>,
+    current: CurrentDevice,
+    Json(req): Json<QuickConnectApproveRequest>,
+) -> ApiResult<Json<QuickConnectRequestInfo>> {
+    // Same counter as approving: looking codes up must not be a way to guess them.
+    let key = format!("qc:{}", current.user.id);
+    let limiter = &state.auth.login_limiter;
+    limiter.check(&[&key], Instant::now()).map_err(too_many)?;
+    match state.auth.quick_connect.inspect(&req.code, Instant::now()) {
+        Some(pending) => Ok(Json(QuickConnectRequestInfo {
+            device_name: pending.device.name,
+            platform: pending.device.platform,
+            ip: pending.ip,
+            requested_secs_ago: pending.age.as_secs(),
+        })),
+        None => {
+            limiter.record_failure(&[&key], Instant::now());
+            Err(ApiError::NotFound)
+        }
+    }
+}
+
 /// Approves the code shown on another device, signing it in as the caller.
 #[utoipa::path(post, path = "/api/auth/quick-connect/approve", tag = "auth",
     security(("bearer" = [])), request_body = QuickConnectApproveRequest,

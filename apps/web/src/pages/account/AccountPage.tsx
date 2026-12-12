@@ -1,7 +1,6 @@
 import { SPOKEN_LANGUAGE_CHOICES, spokenLanguages, trackLanguage } from "@batvision/core/languages";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import type { TFunction } from "i18next";
 import {
   Copy,
   Laptop,
@@ -16,8 +15,9 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import QRCode from "qrcode";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Card } from "../../components/Card";
 import {
   Badge,
   Button,
@@ -30,38 +30,11 @@ import {
   Tabs,
 } from "../../components/ui";
 import { METADATA_LANGUAGE, type UiLanguage, uiLanguageFor } from "../../i18n";
-import { ApiError, api, call, type Schemas } from "../../lib/api";
+import { api, call, type Schemas } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
+import { errorText } from "../../lib/errors";
 import { languageName } from "../../lib/format";
 import { devicesQuery, meQuery, preferencesQuery } from "../../lib/queries";
-
-export function Card({
-  title,
-  description,
-  children,
-}: {
-  title: string;
-  description?: string;
-  children: ReactNode;
-}) {
-  return (
-    <motion.section
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="rounded-2xl border border-line bg-surface p-6"
-    >
-      <h2 className="text-lg font-semibold">{title}</h2>
-      {description ? <p className="mt-1 text-sm text-muted">{description}</p> : null}
-      <div className="mt-5">{children}</div>
-    </motion.section>
-  );
-}
-
-export function errorText(t: TFunction, e: unknown) {
-  if (e instanceof ApiError)
-    return t(`errors.${e.code}`, { defaultValue: e.message, seconds: e.retryAfter ?? 30 });
-  return t("errors.network");
-}
 
 export function AccountPage() {
   const { t } = useTranslation();
@@ -504,37 +477,77 @@ function QuickConnectCard() {
   const { code: initial = "" } = useSearch({ strict: false }) as { code?: string };
   const [code, setCode] = useState(initial);
   const [done, setDone] = useState(false);
+  // The device behind the code, shown before approving: a link carrying a code can come
+  // from anyone, and approving signs that device in with this account.
+  const inspect = useMutation({
+    mutationFn: (value: string) =>
+      call(api.POST("/api/auth/quick-connect/inspect", { body: { code: value } })),
+  });
   const approve = useMutation({
     mutationFn: () => call(api.POST("/api/auth/quick-connect/approve", { body: { code } })),
     onSuccess: () => {
       setDone(true);
       setCode("");
+      inspect.reset();
     },
   });
+  const pending = inspect.data;
+  const error = inspect.error ?? approve.error;
   return (
     <Card title={t("account.quickConnect")} description={t("account.quickConnectHint")}>
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setDone(false);
-          approve.mutate();
-        }}
-      >
-        <Input
-          value={code}
-          onChange={(e) => setCode(e.target.value.toUpperCase())}
-          maxLength={6}
-          aria-label={t("auth.code")}
-          placeholder="ABC123"
-          className="max-w-44 text-center font-mono text-lg uppercase tracking-[0.3em]"
-          required
-        />
-        <Button type="submit" variant="primary" loading={approve.isPending}>
-          {t("account.connect")}
-        </Button>
-      </form>
-      <ErrorText>{approve.error ? errorText(t, approve.error) : null}</ErrorText>
+      {pending ? (
+        <div className="rounded-lg border border-line p-4">
+          <p className="font-medium">
+            {t("account.quickConnectConfirm", { name: pending.device_name })}
+          </p>
+          <p className="mt-1 text-sm text-muted">
+            {t("account.quickConnectFrom", {
+              platform: t(`account.platforms.${pending.platform}`),
+              ip: pending.ip,
+              seconds: pending.requested_secs_ago,
+            })}
+          </p>
+          <p className="mt-2 text-sm text-faint">{t("account.quickConnectWarning")}</p>
+          <div className="mt-4 flex gap-2">
+            <Button variant="primary" loading={approve.isPending} onClick={() => approve.mutate()}>
+              {t("account.connect")}
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                inspect.reset();
+                approve.reset();
+              }}
+            >
+              {t("common.cancel")}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setDone(false);
+            approve.reset();
+            inspect.mutate(code);
+          }}
+        >
+          <Input
+            value={code}
+            onChange={(e) => setCode(e.target.value.toUpperCase())}
+            maxLength={6}
+            aria-label={t("auth.code")}
+            placeholder="ABC123"
+            className="max-w-44 text-center font-mono text-lg uppercase tracking-[0.3em]"
+            required
+          />
+          <Button type="submit" variant="primary" loading={inspect.isPending}>
+            {t("common.continue")}
+          </Button>
+        </form>
+      )}
+      <ErrorText>{error ? errorText(t, error) : null}</ErrorText>
       {done ? <p className="mt-3 text-sm text-success">{t("account.deviceConnected")}</p> : null}
     </Card>
   );

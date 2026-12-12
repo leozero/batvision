@@ -102,6 +102,7 @@ export const en: Shape<typeof fr> = {
     totp_not_set_up: "Show the two-factor authentication QR code first.",
     unreadable_file: "This file can't be read.",
     upstream_error: "The external service isn't responding.",
+    storage_full: "The server's disk is full: playback can't start for now.",
     internal: "Server error.",
   },
   home: {
@@ -512,6 +513,18 @@ export const en: Shape<typeof fr> = {
     quickConnectHint: "Enter the code shown on the TV to connect it to your account.",
     connect: "Connect",
     deviceConnected: "Device connected.",
+    quickConnectConfirm: "Sign in “{{name}}” with your account?",
+    quickConnectFrom: "{{platform}}, from {{ip}}, {{seconds}} s ago",
+    quickConnectWarning:
+      "Only approve a device you have in front of you: whoever holds it will use your account.",
+    platforms: {
+      web: "Browser",
+      desktop: "Desktop app",
+      android: "Android",
+      android_tv: "Android TV",
+      ios: "iPhone or iPad",
+      other: "Other device",
+    },
     devicesHint: "Devices signed in to your account. Revoke any you don't recognize.",
     thisDevice: "This device",
     lastSeen: "Active {{when}}",

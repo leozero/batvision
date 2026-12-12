@@ -5,8 +5,8 @@ import { type FormEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, call, type Schemas } from "../lib/api";
 import { syncDesktop } from "../lib/desktop";
+import { errorText } from "../lib/errors";
 import { devicesQuery, downloadsQuery, invalidateLibrary } from "../lib/queries";
-import { errorText } from "../pages/account/AccountPage";
 import { Button, Dialog, ErrorText, Field, Select } from "./ui";
 
 type Profile = Schemas["Profile"];

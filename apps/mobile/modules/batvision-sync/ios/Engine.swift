@@ -5,6 +5,8 @@ import os
 
 private let log = Logger(subsystem: "fr.batvision.ios", category: "sync")
 private let imageSize = ["poster": "w342", "backdrop": "w1280", "still": "w500"]
+/// Free space a download leaves on the phone.
+private let diskReserveBytes: Int64 = 1_000_000_000
 let backgroundSessionId = "fr.batvision.ios.downloads"
 
 /// The download in progress, for the state.
@@ -368,8 +370,20 @@ final class Engine: NSObject {
       library.put(StoredItem(
         key: key, kind: entry.kind, id: entry.id, complete: false, variantId: entry.variantId,
         profile: entry.profile, audioLanguage: entry.audioLanguage, sizeBytes: entry.sizeBytes ?? 0,
-        subtitles: [], meta: metaFromPlan(entry), positionMs: 0, played: false, positionAt: 0, downloadedAt: nil
+        subtitles: [], meta: metaFromPlan(entry), positionMs: 0, played: false, positionAt: 0, downloadedAt: nil,
+        contentId: entry.contentId
       ))
+    }
+    // The phone keeps room for itself (photos, system updates): no download fills it up.
+    if let total = entry.sizeBytes,
+      let free = try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        .volumeAvailableCapacityForImportantUsage,
+      free > 0, free < total + diskReserveBytes
+    {
+      let gb = (total + diskReserveBytes + 999_999_999) / 1_000_000_000
+      failed[key] = "Not enough free space (\(gb) GB needed)"
+      log.error("no room for \(key, privacy: .public)")
+      return
     }
     let resume = dir.appendingPathComponent(resumeFile)
     let task: URLSessionDownloadTask
@@ -441,9 +455,18 @@ final class Engine: NSObject {
       }
       let detail = try? await api.detail(kind: entry.kind, id: entry.id)
       let meta = detail != nil ? await fetchMeta(api, entry, detail!, dir) : stored.meta
+      // Only a file of the announced size becomes the video: anything else is not it.
+      let part = dir.appendingPathComponent(partialFile)
+      if let total = entry.sizeBytes,
+        let received = (try? files.attributesOfItem(atPath: part.path)[.size] as? NSNumber)??.int64Value,
+        received != total
+      {
+        try? files.removeItem(at: part)
+        throw ApiError.http(0, "downloaded \(received) bytes of \(total)")
+      }
       let video = dir.appendingPathComponent(videoFile)
       try? files.removeItem(at: video)
-      try files.moveItem(at: dir.appendingPathComponent(partialFile), to: video)
+      try files.moveItem(at: part, to: video)
       let size = (try? files.attributesOfItem(atPath: video.path)[.size] as? NSNumber)??.int64Value ?? stored.sizeBytes
       stored.complete = true
       stored.sizeBytes = size

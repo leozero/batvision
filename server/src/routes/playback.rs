@@ -144,13 +144,11 @@ async fn load_media_file(
             let json = scanner::ffprobe(&state.config.ffprobe, &full)
                 .await
                 .map_err(|e| {
-                    ApiError::conflict("unreadable_file", format!("cannot read the file: {e}"))
+                    // ffprobe's message holds the file's full path on the server: logged only.
+                    tracing::warn!(path, error = %e, "ffprobe failed");
+                    ApiError::conflict("unreadable_file", "cannot read the file")
                 })?;
-            sqlx::query("UPDATE media_files SET probe_json = ?, probe_error = NULL WHERE id = ?")
-                .bind(&json)
-                .bind(file_id)
-                .execute(&state.db)
-                .await?;
+            scanner::store_probe(&state.db, file_id, &json).await?;
             json
         }
     };
@@ -412,7 +410,13 @@ pub async fn start(
         let session = state
             .transcodes
             .start(current.device_id, &job, source_height)
-            .map_err(ApiError::Internal)?;
+            .map_err(|e| {
+                if e.is::<playback::transcode::NoSpace>() {
+                    ApiError::unavailable("storage_full", e.to_string())
+                } else {
+                    ApiError::Internal(e)
+                }
+            })?;
         (
             format!("/api/hls/{session}/index.m3u8"),
             true,

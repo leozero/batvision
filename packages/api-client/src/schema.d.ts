@@ -420,6 +420,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/quick-connect/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Which device a code would sign in: approving signs it in as the caller, so the caller
+         *     first checks it is the one in front of them (a link with a code can come from anyone).
+         */
+        post: operations["quick_connect_inspect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/quick-connect/poll": {
         parameters: {
             query?: never;
@@ -1810,6 +1830,12 @@ export interface components {
             position_ms: number;
         };
         PlanItem: components["schemas"]["ExpectedItem"] & {
+            /**
+             * @description The encoded file's identity. A variant id alone can come back for another encode
+             *     (a file replaced, its versions deleted): a partial download kept under another
+             *     value is from a different file and must start over.
+             */
+            content_id?: string | null;
             /** Format: int64 */
             duration_ms?: number | null;
             /** Format: int64 */
@@ -1999,6 +2025,15 @@ export interface components {
         });
         QuickConnectPollRequest: {
             poll_secret: string;
+        };
+        /** @description The device waiting behind a quick connect code, shown before approving it. */
+        QuickConnectRequestInfo: {
+            device_name: string;
+            /** @description Address the request came from. */
+            ip: string;
+            platform: components["schemas"]["Platform"];
+            /** Format: int64 */
+            requested_secs_ago: number;
         };
         QuickConnectStartRequest: {
             device: components["schemas"]["DeviceInfo"];
@@ -3166,6 +3201,45 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    quick_connect_inspect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuickConnectApproveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuickConnectRequestInfo"];
+                };
             };
             404: {
                 headers: {

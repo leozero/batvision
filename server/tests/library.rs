@@ -364,6 +364,44 @@ async fn missing_files_hide_items_and_returning_files_restore_them() {
     );
 }
 
+/// A folder the scan can't read (a share's hiccup, a permission change) isn't a folder
+/// whose videos are gone: devices would delete their downloads of them.
+#[cfg(unix)]
+#[tokio::test]
+async fn unreadable_folders_keep_their_items() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture(false).await;
+    touch(f.media.path(), "Shows/Dark/Season 01/Dark - S01E01.mkv");
+    touch(f.media.path(), "Shows/Dark/Season 01/Dark - S01E02.mkv");
+    touch(f.media.path(), "Shows/Lupin/Season 01/Lupin - S01E01.mkv");
+    let id = f.create_library("Shows", "series", "Shows").await;
+    assert_eq!(
+        f.get("/api/series").await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let season = f.media.path().join("Shows/Dark/Season 01");
+    std::fs::set_permissions(&season, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&season).is_ok() {
+        // Running as root: permissions don't stop the walk, nothing to check here.
+        std::fs::set_permissions(&season, std::fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let report = f.rescan(id).await;
+    std::fs::set_permissions(&season, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(report.newly_missing, 0);
+    let series = f.get("/api/series").await;
+    assert_eq!(series["items"].as_array().unwrap().len(), 2, "{series}");
+
+    // Gone for real once readable: then it is missing.
+    std::fs::remove_dir_all(f.media.path().join("Shows/Dark")).unwrap();
+    let report = f.rescan(id).await;
+    assert_eq!(report.newly_missing, 3, "the series and its two episodes");
+}
+
 #[tokio::test]
 async fn fetches_movie_metadata_in_each_users_language() {
     let f = fixture(true).await;

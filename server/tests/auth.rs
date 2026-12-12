@@ -431,6 +431,55 @@ async fn changing_password_signs_out_other_devices() {
 }
 
 #[tokio::test]
+async fn enabling_2fa_signs_out_other_devices() {
+    // A device signed in with the password alone must not count as protected by a second
+    // factor enrolled afterwards: an administrator's would otherwise gain admin access.
+    let app = TestApp::new().await;
+    let admin = app.setup_admin("admin").await;
+    let other = app.login_token("admin").await;
+    app.enable_totp(&admin).await;
+    assert_eq!(app.get("/api/me", Some(&admin)).await.0, StatusCode::OK);
+    assert_eq!(
+        app.get("/api/me", Some(&other)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn reset_admin_applies_once_per_value() {
+    let mut config = common::test_config();
+    config.reset_admin = Some("admin".into());
+    let app = TestApp::with_config(config.clone()).await;
+    app.setup_admin("admin").await;
+
+    let first = app.state.reset_locked_out_admin().await.unwrap();
+    assert!(
+        matches!(first, batvision_server::ResetAdmin::Done { .. }),
+        "{first:?}"
+    );
+    // The variable left set: the next starts leave the account alone.
+    let again = app.state.reset_locked_out_admin().await.unwrap();
+    assert_eq!(
+        again,
+        batvision_server::ResetAdmin::AlreadyDone("admin".into())
+    );
+
+    // A start without it re-arms the variable.
+    config.reset_admin = None;
+    let without = batvision_server::AppState::new(config.clone(), app.state.db.clone());
+    assert_eq!(
+        without.reset_locked_out_admin().await.unwrap(),
+        batvision_server::ResetAdmin::NotAsked
+    );
+    config.reset_admin = Some("admin".into());
+    let rearmed = batvision_server::AppState::new(config, app.state.db.clone());
+    assert!(matches!(
+        rearmed.reset_locked_out_admin().await.unwrap(),
+        batvision_server::ResetAdmin::Done { .. }
+    ));
+}
+
+#[tokio::test]
 async fn user_can_change_language() {
     let app = TestApp::new().await;
     let (admin, _) = app.ready_admin().await;
@@ -736,6 +785,19 @@ async fn quick_connect_signs_in_the_tv_as_the_approver() {
         .await;
     assert_eq!(poll["status"], "pending");
 
+    // Before approving, the approver sees which device the code would sign in.
+    let (status, info) = app
+        .post(
+            "/api/auth/quick-connect/inspect",
+            Some(&alice),
+            json!({ "code": started["code"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{info}");
+    assert_eq!(info["device_name"], "Salon");
+    assert_eq!(info["platform"], "android_tv");
+    assert_eq!(info["ip"], "203.0.113.1");
+
     let (status, _) = app
         .post(
             "/api/auth/quick-connect/approve",
@@ -785,6 +847,23 @@ async fn quick_connect_approval_needs_auth_and_a_valid_code() {
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    for token in [None, Some(admin.as_str())] {
+        let (status, _) = app
+            .post(
+                "/api/auth/quick-connect/inspect",
+                token,
+                json!({ "code": "ABCDEF" }),
+            )
+            .await;
+        assert_eq!(
+            status,
+            if token.is_some() {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::UNAUTHORIZED
+            }
+        );
+    }
 }
 
 // ---- Web sessions (cookie) --------------------------------------------------------------
