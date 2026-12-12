@@ -3,9 +3,23 @@
 
 use std::{
     collections::HashMap,
+    net::IpAddr,
     sync::Mutex,
     time::{Duration, Instant},
 };
+
+/// The address a limiter counts a client under. An IPv6 client usually holds a whole
+/// /64 and can pick any address in it, so its failures are counted against the /64.
+pub fn ip_bucket(ip: &str) -> String {
+    match ip.parse::<IpAddr>() {
+        Ok(IpAddr::V6(v6)) if v6.to_ipv4_mapped().is_none() => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        Ok(IpAddr::V6(v6)) => v6.to_ipv4_mapped().expect("checked").to_string(),
+        _ => ip.to_owned(),
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Policy {
@@ -24,6 +38,17 @@ impl Default for Policy {
             base_lock: Duration::from_secs(30),
             max_lock: Duration::from_secs(15 * 60),
             forget_after: Duration::from_secs(60 * 60),
+        }
+    }
+}
+
+impl Policy {
+    /// For a counter that every source shares (one account, from anywhere): roomier,
+    /// since each source is already held to the default policy on its own.
+    pub fn shared() -> Self {
+        Self {
+            free_failures: 20,
+            ..Self::default()
         }
     }
 }
@@ -144,6 +169,15 @@ mod tests {
             max_lock: Duration::from_secs(60),
             forget_after: Duration::from_secs(3600),
         })
+    }
+
+    #[test]
+    fn ipv6_clients_are_counted_by_their_64() {
+        assert_eq!(ip_bucket("2001:db8:1:2:aaaa::1"), "2001:db8:1:2::/64");
+        assert_eq!(ip_bucket("2001:db8:1:2:bbbb::9"), "2001:db8:1:2::/64");
+        assert_eq!(ip_bucket("::ffff:192.0.2.7"), "192.0.2.7");
+        assert_eq!(ip_bucket("192.0.2.7"), "192.0.2.7");
+        assert_eq!(ip_bucket("unknown"), "unknown");
     }
 
     #[test]
