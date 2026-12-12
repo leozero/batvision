@@ -103,6 +103,7 @@ export const en: Shape<typeof fr> = {
     unreadable_file: "This file can't be read.",
     upstream_error: "The external service isn't responding.",
     storage_full: "The server's disk is full: playback can't start for now.",
+    transcode_busy: "The server is converting too many videos at once: try again in a moment.",
     internal: "Server error.",
   },
   home: {

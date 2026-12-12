@@ -2442,6 +2442,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "`transcode_busy` (the server's transcode cap is reached) or `storage_full`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [

@@ -41,6 +41,10 @@ pub struct Config {
     pub encode_concurrency: usize,
     /// Free space, in GB, kept on the cache volume: no transcode or encode starts below it.
     pub min_free_gb: u64,
+    /// Live transcodes (running ffmpeg) one user may have: a new one stops their oldest.
+    pub max_transcodes_per_user: usize,
+    /// Live transcodes for the whole server: beyond it playback that needs one is refused.
+    pub max_transcodes: usize,
 }
 
 impl Config {
@@ -91,6 +95,12 @@ impl Config {
             min_free_gb: get("BATVISION_MIN_FREE_GB", "5")
                 .parse()
                 .context("BATVISION_MIN_FREE_GB must be a number")?,
+            max_transcodes_per_user: positive(&get("BATVISION_MAX_USER_TRANSCODES", "3"))
+                .context("BATVISION_MAX_USER_TRANSCODES must be a number of at least 1")?,
+            // Consumer NVIDIA cards allow 8 NVENC sessions at once; past that a CPU
+            // encode per stream would stall the others anyway.
+            max_transcodes: positive(&get("BATVISION_MAX_TRANSCODES", "8"))
+                .context("BATVISION_MAX_TRANSCODES must be a number of at least 1")?,
         })
     }
 }
@@ -122,8 +132,15 @@ impl std::fmt::Debug for Config {
             .field("encode_cache_gb", &self.encode_cache_gb)
             .field("encode_concurrency", &self.encode_concurrency)
             .field("min_free_gb", &self.min_free_gb)
+            .field("max_transcodes_per_user", &self.max_transcodes_per_user)
+            .field("max_transcodes", &self.max_transcodes)
             .finish()
     }
+}
+
+/// A count where 0 would switch the feature off by accident.
+fn positive(value: &str) -> Option<usize> {
+    value.trim().parse().ok().filter(|n| *n >= 1)
 }
 
 fn parse_bool(value: &str) -> Option<bool> {
@@ -156,6 +173,16 @@ mod tests {
         assert!(!config.trust_proxy);
         assert_eq!(config.tmdb_token, None);
         assert_eq!(config.scan_interval_minutes, 15);
+        assert_eq!(config.max_transcodes_per_user, 3);
+        assert_eq!(config.max_transcodes, 8);
+    }
+
+    #[test]
+    fn transcode_caps_must_allow_one() {
+        assert!(Config::from_lookup(lookup(&[("BATVISION_MAX_TRANSCODES", "0")])).is_err());
+        let config =
+            Config::from_lookup(lookup(&[("BATVISION_MAX_USER_TRANSCODES", "1")])).unwrap();
+        assert_eq!(config.max_transcodes_per_user, 1);
     }
 
     #[test]

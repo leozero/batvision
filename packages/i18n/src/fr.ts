@@ -101,6 +101,8 @@ export const fr = {
     upstream_error: "Le service externe ne répond pas.",
     storage_full:
       "Le disque du serveur est plein : la lecture ne peut pas démarrer pour l'instant.",
+    transcode_busy:
+      "Le serveur convertit déjà trop de vidéos à la fois : réessayez dans un instant.",
     internal: "Erreur du serveur.",
   },
   home: {
