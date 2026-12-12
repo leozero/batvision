@@ -27,7 +27,16 @@ import {
   VolumeX,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { cx, IconButton, Spinner } from "../components/ui";
 import { ApiError, api, call, type Schemas } from "../lib/api";
@@ -43,6 +52,14 @@ import {
   preferencesQuery,
 } from "../lib/queries";
 import { detectCapabilities } from "./capabilities";
+import {
+  canFullscreen,
+  enterFullscreen,
+  exitFullscreen,
+  isFullscreen,
+  onFullscreenChange,
+} from "./fullscreen";
+import { type MenuEntry, menuMove, menuStart } from "./menuNav";
 import {
   autoStep,
   LEVELS,
@@ -238,6 +255,7 @@ export function PlayerPage() {
   const [volume, setVolume] = useState(readVolume);
   const [muted, setMuted] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenAvailable, setFullscreenAvailable] = useState(true);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [panel, setPanel] = useState<"tracks" | "quality" | null>(null);
   const [qualityMode, setQualityMode] = useState<QualityMode>(readQualityMode);
@@ -747,20 +765,51 @@ export function PlayerPage() {
   );
 
   const toggleFullscreen = useCallback(() => {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void containerRef.current?.requestFullscreen();
+    const container = containerRef.current;
+    if (!container) return;
+    if (isFullscreen(document, videoRef.current)) exitFullscreen(document, videoRef.current);
+    else enterFullscreen(container, videoRef.current);
   }, []);
 
   useEffect(() => {
-    const onChange = () => setFullscreen(!!document.fullscreenElement);
-    document.addEventListener("fullscreenchange", onChange);
-    return () => document.removeEventListener("fullscreenchange", onChange);
+    const video = videoRef.current;
+    const container = containerRef.current;
+    if (container) setFullscreenAvailable(canFullscreen(container, video));
+    const onChange = () => {
+      setFullscreen(isFullscreen(document, video));
+      // iPhone: the system player hides our subtitles, so it draws the track itself.
+      const native = !!(video as { webkitDisplayingFullscreen?: boolean } | null)
+        ?.webkitDisplayingFullscreen;
+      const track = video?.textTracks[0];
+      if (track) track.mode = native ? "showing" : "hidden";
+    };
+    return onFullscreenChange(document, video, onChange);
   }, []);
 
   const back = useCallback(() => {
-    if (document.fullscreenElement) void document.exitFullscreen();
+    exitFullscreen(document, videoRef.current);
     router.history.back();
   }, [router]);
+
+  // A menu closed from inside (a choice, Escape, Tab, a click beside it): the focus goes
+  // back to the button that opened it, not to the page's start.
+  const menuId = useId();
+  const menuRef = useRef<HTMLDivElement>(null);
+  const tracksButton = useRef<HTMLButtonElement>(null);
+  const qualityButton = useRef<HTMLButtonElement>(null);
+  const openPanel = useRef(panel);
+  useEffect(() => {
+    const was = openPanel.current;
+    openPanel.current = panel;
+    if (!was || panel === was) return;
+    const active = document.activeElement as HTMLElement | null;
+    const inMenu =
+      !active ||
+      active === document.body ||
+      !!menuRef.current?.contains(active) ||
+      active.hasAttribute("data-menu-backdrop");
+    if (inMenu) (was === "tracks" ? tracksButton : qualityButton).current?.focus();
+  }, [panel]);
 
   const changeTracks = (
     audio: number | null | undefined,
@@ -805,7 +854,7 @@ export function PlayerPage() {
           break;
         case "Escape":
           if (panel) setPanel(null);
-          else if (!document.fullscreenElement) back();
+          else if (!isFullscreen(document, videoRef.current)) back();
           break;
         default:
           return;
@@ -1062,7 +1111,11 @@ export function PlayerPage() {
                 </motion.button>
               ) : null}
               <IconButton
+                ref={tracksButton}
                 label={t("player.tracks")}
+                aria-haspopup="menu"
+                aria-expanded={panel === "tracks" && !!info}
+                aria-controls={panel === "tracks" && info ? menuId : undefined}
                 onClick={() => setPanel((p) => (p === "tracks" ? null : "tracks"))}
                 className={panel === "tracks" ? "bg-white/15" : ""}
               >
@@ -1070,16 +1123,22 @@ export function PlayerPage() {
               </IconButton>
               {info && !local ? (
                 <IconButton
+                  ref={qualityButton}
                   label={t("player.quality")}
+                  aria-haspopup="menu"
+                  aria-expanded={panel === "quality"}
+                  aria-controls={panel === "quality" ? menuId : undefined}
                   onClick={() => setPanel((p) => (p === "quality" ? null : "quality"))}
                   className={panel === "quality" ? "bg-white/15" : ""}
                 >
                   <Settings className="size-5" />
                 </IconButton>
               ) : null}
-              <IconButton label={t("player.fullscreen")} onClick={toggleFullscreen}>
-                {fullscreen ? <Minimize className="size-5" /> : <Maximize className="size-5" />}
-              </IconButton>
+              {fullscreenAvailable ? (
+                <IconButton label={t("player.fullscreen")} onClick={toggleFullscreen}>
+                  {fullscreen ? <Minimize className="size-5" /> : <Maximize className="size-5" />}
+                </IconButton>
+              ) : null}
             </div>
           </div>
         </div>
@@ -1089,6 +1148,8 @@ export function PlayerPage() {
         {panel === "tracks" && info ? (
           <TracksPanel
             key="tracks"
+            id={menuId}
+            menuRef={menuRef}
             info={info}
             language={i18n.language}
             onClose={() => setPanel(null)}
@@ -1098,6 +1159,8 @@ export function PlayerPage() {
         {panel === "quality" && info ? (
           <QualityPanel
             key="quality"
+            id={menuId}
+            menuRef={menuRef}
             info={info}
             mode={qualityMode}
             language={i18n.language}
@@ -1298,11 +1361,15 @@ function kindLabel(t: TFunction, kind: Schemas["TrackKind"]) {
 }
 
 function TracksPanel({
+  id,
+  menuRef,
   info,
   language,
   onChange,
   onClose,
 }: {
+  id: string;
+  menuRef: RefObject<HTMLDivElement | null>;
   info: Info;
   language: string;
   onChange: (audio: number | null | undefined, subtitle: string | null) => void;
@@ -1310,63 +1377,55 @@ function TracksPanel({
 }) {
   const { t } = useTranslation();
   return (
-    <>
-      <button
-        type="button"
-        aria-label={t("common.close")}
-        className="absolute inset-0 cursor-default"
-        onClick={onClose}
-      />
-      <motion.div
-        initial={{ opacity: 0, y: 16, scale: 0.98 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 12, scale: 0.98 }}
-        transition={{ type: "spring", duration: 0.35, bounce: 0.15 }}
-        className="absolute bottom-28 right-4 grid max-h-[60vh] w-[min(36rem,calc(100vw-2rem))] grid-cols-2 gap-6 overflow-y-auto rounded-2xl border border-white/10 bg-black/85 p-5 shadow-2xl backdrop-blur-xl sm:right-8"
-      >
-        <TrackColumn title={t("player.audio")}>
-          {info.audio_tracks.map((a) => (
-            <TrackOption
-              key={a.index}
-              selected={info.audio_index === a.index}
-              onClick={() => onChange(a.index, info.subtitle ?? null)}
-              label={languageName(a.language, language) ?? t("player.unknownLanguage")}
-              detail={[
-                kindLabel(t, a.kind),
-                a.title,
-                a.channels && a.channels > 2
-                  ? `${a.channels === 6 ? "5.1" : a.channels === 8 ? "7.1" : `${a.channels}ch`}`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            />
-          ))}
-        </TrackColumn>
-        <TrackColumn title={t("player.subtitles")}>
+    <PlayerMenu
+      id={id}
+      label={t("player.tracks")}
+      menuRef={menuRef}
+      onClose={onClose}
+      className="grid w-[min(36rem,calc(100vw-2rem))] grid-cols-2 gap-6"
+    >
+      <TrackColumn title={t("player.audio")}>
+        {info.audio_tracks.map((a) => (
           <TrackOption
-            selected={!info.subtitle}
-            onClick={() => onChange(info.audio_index, null)}
-            label={t("player.off")}
+            key={a.index}
+            selected={info.audio_index === a.index}
+            onClick={() => onChange(a.index, info.subtitle ?? null)}
+            label={languageName(a.language, language) ?? t("player.unknownLanguage")}
+            detail={[
+              kindLabel(t, a.kind),
+              a.title,
+              a.channels && a.channels > 2
+                ? `${a.channels === 6 ? "5.1" : a.channels === 8 ? "7.1" : `${a.channels}ch`}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           />
-          {info.subtitles.map((s) => (
-            <TrackOption
-              key={s.id}
-              selected={info.subtitle === s.id}
-              onClick={() => onChange(info.audio_index, s.id)}
-              label={languageName(s.language, language) ?? t("player.unknownLanguage")}
-              detail={[
-                kindLabel(t, s.kind),
-                s.external ? t("player.external") : null,
-                s.text ? null : t("player.burned"),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            />
-          ))}
-        </TrackColumn>
-      </motion.div>
-    </>
+        ))}
+      </TrackColumn>
+      <TrackColumn title={t("player.subtitles")}>
+        <TrackOption
+          selected={!info.subtitle}
+          onClick={() => onChange(info.audio_index, null)}
+          label={t("player.off")}
+        />
+        {info.subtitles.map((s) => (
+          <TrackOption
+            key={s.id}
+            selected={info.subtitle === s.id}
+            onClick={() => onChange(info.audio_index, s.id)}
+            label={languageName(s.language, language) ?? t("player.unknownLanguage")}
+            detail={[
+              kindLabel(t, s.kind),
+              s.external ? t("player.external") : null,
+              s.text ? null : t("player.burned"),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          />
+        ))}
+      </TrackColumn>
+    </PlayerMenu>
   );
 }
 
@@ -1381,6 +1440,8 @@ function qualityDetail(t: TFunction, option: QualityOption | undefined, language
 }
 
 function QualityPanel({
+  id,
+  menuRef,
   info,
   mode,
   language,
@@ -1388,6 +1449,8 @@ function QualityPanel({
   onVersion,
   onClose,
 }: {
+  id: string;
+  menuRef: RefObject<HTMLDivElement | null>;
   info: Info;
   mode: QualityMode;
   language: string;
@@ -1399,76 +1462,157 @@ function QualityPanel({
   const option = (q: Quality) => info.qualities.find((o) => o.quality === q);
   const versions = info.versions.length > 1 ? info.versions : [];
   return (
+    <PlayerMenu
+      id={id}
+      label={t("player.quality")}
+      menuRef={menuRef}
+      onClose={onClose}
+      className={
+        versions.length
+          ? "grid w-[min(36rem,calc(100vw-2rem))] gap-6 sm:grid-cols-2"
+          : "w-[min(18rem,calc(100vw-2rem))]"
+      }
+    >
+      {versions.length ? (
+        <TrackColumn title={t("player.version")}>
+          {versions.map((v) => (
+            <TrackOption
+              key={v.id}
+              selected={info.media_file_id === v.id}
+              onClick={() => onVersion(v.id)}
+              label={v.label}
+              detail={[
+                formatBytes(v.size_bytes, language),
+                v.audio_languages
+                  .map((l) => languageName(l, language))
+                  .filter(Boolean)
+                  .join(", "),
+                v.default ? t("player.defaultVersion") : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              title={v.file_name}
+            />
+          ))}
+        </TrackColumn>
+      ) : null}
+      <TrackColumn title={t("player.quality")}>
+        <TrackOption
+          selected={mode === "auto"}
+          onClick={() => onChange("auto")}
+          label={`${t("player.qualityLevel.auto")} (${t(`player.qualityLevel.${info.quality}`)})`}
+          detail={qualityDetail(t, option(info.quality), language)}
+        />
+        {LEVELS.map((q) => (
+          <TrackOption
+            key={q}
+            selected={mode === q}
+            onClick={() => onChange(q)}
+            label={t(`player.qualityLevel.${q}`)}
+            detail={qualityDetail(t, option(q), language)}
+          />
+        ))}
+      </TrackColumn>
+    </PlayerMenu>
+  );
+}
+
+/**
+ * A player menu (tracks, quality): a WAI-ARIA menu of radio options in labelled columns.
+ * It opens on the chosen option; arrows move, Escape and Tab close it. The keys it uses
+ * stay its own: the player's shortcuts (seek, volume, back) don't see them.
+ */
+function PlayerMenu({
+  id,
+  label,
+  menuRef,
+  onClose,
+  className,
+  children,
+}: {
+  id: string;
+  label: string;
+  menuRef: RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+  className: string;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const options = () => [
+    ...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []),
+  ];
+  const entries = (items: HTMLElement[]): MenuEntry[] => {
+    const groups = [...(menuRef.current?.querySelectorAll("fieldset") ?? [])];
+    return items.map((item) => ({
+      group: groups.indexOf(item.closest("fieldset") as HTMLFieldSetElement),
+      checked: item.getAttribute("aria-checked") === "true",
+    }));
+  };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on opening only
+  useEffect(() => {
+    const items = options();
+    const start = menuStart(entries(items));
+    if (start !== null) items[start]?.focus({ preventScroll: true });
+  }, []);
+
+  return (
     <>
       <button
         type="button"
+        tabIndex={-1}
+        data-menu-backdrop
         aria-label={t("common.close")}
         className="absolute inset-0 cursor-default"
         onClick={onClose}
       />
       <motion.div
+        ref={menuRef}
+        id={id}
+        role="menu"
+        aria-label={label}
+        aria-orientation="vertical"
         initial={{ opacity: 0, y: 16, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         exit={{ opacity: 0, y: 12, scale: 0.98 }}
         transition={{ type: "spring", duration: 0.35, bounce: 0.15 }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" || e.key === "Tab") {
+            onClose();
+          } else {
+            const items = options();
+            const next = menuMove(
+              e.key,
+              items.indexOf(document.activeElement as HTMLElement),
+              entries(items),
+            );
+            if (next === null) return;
+            items[next]?.focus();
+          }
+          e.preventDefault();
+          e.stopPropagation();
+        }}
         className={cx(
           "absolute bottom-28 right-4 max-h-[60vh] overflow-y-auto rounded-2xl border border-white/10 bg-black/85 p-5 shadow-2xl backdrop-blur-xl sm:right-8",
-          versions.length
-            ? "grid w-[min(36rem,calc(100vw-2rem))] gap-6 sm:grid-cols-2"
-            : "w-[min(18rem,calc(100vw-2rem))]",
+          className,
         )}
       >
-        {versions.length ? (
-          <TrackColumn title={t("player.version")}>
-            {versions.map((v) => (
-              <TrackOption
-                key={v.id}
-                selected={info.media_file_id === v.id}
-                onClick={() => onVersion(v.id)}
-                label={v.label}
-                detail={[
-                  formatBytes(v.size_bytes, language),
-                  v.audio_languages
-                    .map((l) => languageName(l, language))
-                    .filter(Boolean)
-                    .join(", "),
-                  v.default ? t("player.defaultVersion") : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-                title={v.file_name}
-              />
-            ))}
-          </TrackColumn>
-        ) : null}
-        <TrackColumn title={t("player.quality")}>
-          <TrackOption
-            selected={mode === "auto"}
-            onClick={() => onChange("auto")}
-            label={`${t("player.qualityLevel.auto")} (${t(`player.qualityLevel.${info.quality}`)})`}
-            detail={qualityDetail(t, option(info.quality), language)}
-          />
-          {LEVELS.map((q) => (
-            <TrackOption
-              key={q}
-              selected={mode === q}
-              onClick={() => onChange(q)}
-              label={t(`player.qualityLevel.${q}`)}
-              detail={qualityDetail(t, option(q), language)}
-            />
-          ))}
-        </TrackColumn>
+        {children}
       </motion.div>
     </>
   );
 }
 
 function TrackColumn({ title, children }: { title: string; children: ReactNode }) {
+  const titleId = useId();
   return (
-    <div>
-      <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-faint">{title}</p>
+    // A fieldset is a group: the options of one column (audio, subtitles, quality).
+    <fieldset aria-labelledby={titleId} className="m-0 min-w-0 border-0 p-0">
+      <p id={titleId} className="mb-2 text-xs font-semibold uppercase tracking-wider text-faint">
+        {title}
+      </p>
       <div className="flex flex-col">{children}</div>
-    </div>
+    </fieldset>
   );
 }
 
@@ -1488,10 +1632,13 @@ function TrackOption({
   return (
     <button
       type="button"
+      role="menuitemradio"
+      aria-checked={selected}
+      tabIndex={-1}
       title={title}
       onClick={onClick}
       className={cx(
-        "flex cursor-pointer items-start gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-white/10",
+        "flex cursor-pointer items-start gap-2 rounded-lg px-2 py-2 text-left text-sm outline-none transition-colors hover:bg-white/10 focus-visible:bg-white/15 focus-visible:ring-2 focus-visible:ring-accent/70",
         selected ? "text-fg" : "text-muted",
       )}
     >

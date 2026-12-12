@@ -217,13 +217,41 @@ test("the player switches picture quality and remembers it on the device", async
 
   await page.mouse.move(700, 450);
   await page.getByRole("button", { name: "Qualité de l'image" }).click();
-  await expect(page.getByRole("button", { name: /^Auto \(Max\)/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Basse\s*Original · 720p/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^SOS\s*480p · 1,1 Mbit\/s/ })).toBeVisible();
+  await expect(page.getByRole("menuitemradio", { name: /^Auto \(Max\)/ })).toBeVisible();
+  await expect(page.getByRole("menuitemradio", { name: /^Basse\s*Original · 720p/ })).toBeVisible();
+  await expect(
+    page.getByRole("menuitemradio", { name: /^SOS\s*480p · 1,1 Mbit\/s/ }),
+  ).toBeVisible();
+
+  // A real menu, for the keyboard too: it opens on the choice playing (Heat has two
+  // files: the version column comes first), arrows move, Escape closes it and gives the
+  // focus back to its button.
+  const menu = page.getByRole("menu", { name: "Qualité de l'image" });
+  const version = menu.getByRole("menuitemradio", { name: /^720p · H\.264/ });
+  await expect(version).toBeFocused();
+  await expect(version).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(menu.getByRole("menuitemradio", { name: /^Auto/ })).toBeFocused();
+  await expect(menu.getByRole("menuitemradio", { name: /^Auto/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitemradio", { name: /^Max/ })).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(menu.getByRole("menuitemradio", { name: /^SOS/ })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  const trigger = page.getByRole("button", { name: "Qualité de l'image" });
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  // Escape closed the menu only: the player is still there.
+  await expect(page).toHaveURL(/\/watch\//);
+  await trigger.click();
 
   // SOS is lighter than the file: a new session transcodes it to 480p.
   const switched = page.waitForResponse((r) => r.url().endsWith("/api/playback"));
-  await page.getByRole("button", { name: /^SOS/ }).click();
+  await page.getByRole("menuitemradio", { name: /^SOS/ }).click();
   const info = await (await switched).json();
   expect([info.quality, info.method]).toEqual(["sos", "transcode"]);
 
@@ -233,7 +261,7 @@ test("the player switches picture quality and remembers it on the device", async
   expect((await again).request().postDataJSON().quality).toBe("sos");
   await page.mouse.move(600, 400);
   await page.getByRole("button", { name: "Qualité de l'image" }).click();
-  await page.getByRole("button", { name: /^Auto/ }).click();
+  await page.getByRole("menuitemradio", { name: /^Auto/ }).click();
   expect(await page.evaluate(() => localStorage.getItem("bv.quality"))).toBe("auto");
 });
 
@@ -310,14 +338,16 @@ test("a movie with two files plays the version picked, and remembers it", async 
   await page.mouse.move(700, 450);
   await page.getByRole("button", { name: "Qualité de l'image" }).click();
   await expect(page.getByText("Version", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^720p · H\.264.*par défaut/ })).toBeVisible();
+  await expect(
+    page.getByRole("menuitemradio", { name: /^720p · H\.264.*par défaut/ }),
+  ).toBeVisible();
   const switched = page.waitForResponse((r) => r.url().endsWith("/api/playback"));
   // The thumbnails follow the version played.
   const thumbnails = page.waitForRequest(
     (r) =>
       r.url().includes("/api/playback/trickplay") && r.url().includes(`media_file_id=${light}`),
   );
-  await page.getByRole("button", { name: /^360p · H\.264/ }).click();
+  await page.getByRole("menuitemradio", { name: /^360p · H\.264/ }).click();
   const info = await (await switched).json();
   expect(info.media_file_id).toBe(light);
   await thumbnails;
@@ -333,7 +363,7 @@ test("a movie with two files plays the version picked, and remembers it", async 
   await page.mouse.move(700, 450);
   await page.getByRole("button", { name: "Qualité de l'image" }).click();
   const back = page.waitForResponse((r) => r.url().endsWith("/api/playback"));
-  await page.getByRole("button", { name: /^720p · H\.264/ }).click();
+  await page.getByRole("menuitemradio", { name: /^720p · H\.264/ }).click();
   expect((await (await back).json()).media_file_id).toBe(main);
 });
 
