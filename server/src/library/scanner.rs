@@ -331,7 +331,7 @@ async fn upsert_file(
                OR media_files.modified_at != excluded.modified_at THEN NULL ELSE media_files.probe_error END,
            duration_ms = CASE WHEN media_files.size_bytes != excluded.size_bytes
                OR media_files.modified_at != excluded.modified_at THEN NULL ELSE media_files.duration_ms END,
-           -- The facts read from the probe go with it (D117).
+           -- The facts read from the probe go with it (D123).
            video_codec = CASE WHEN media_files.size_bytes != excluded.size_bytes
                OR media_files.modified_at != excluded.modified_at THEN NULL ELSE media_files.video_codec END,
            width = CASE WHEN media_files.size_bytes != excluded.size_bytes
@@ -704,7 +704,7 @@ async fn probe_new_files(
 }
 
 /// Saves a file's ffprobe analysis with what is read from it on every play (its duration:
-/// without it, nothing is ever marked played) and on the library pages (D117). The scan and
+/// without it, nothing is ever marked played) and on the library pages (D123). The scan and
 /// a play before the scan got to the file both go through here.
 pub async fn store_probe(db: &crate::db::Db, media_file_id: i64, json: &str) -> sqlx::Result<()> {
     let facts = ProbeFacts::from_probe(json);
@@ -738,7 +738,7 @@ async fn store_facts<'e>(
     Ok(())
 }
 
-/// Extracts the facts of files analyzed before they had columns (D117). Run at startup,
+/// Extracts the facts of files analyzed before they had columns (D123). Run at startup,
 /// before requests are served: until then their versions would read as unanalyzed.
 /// Returns how many files it went through.
 pub async fn backfill_probe_facts(db: &crate::db::Db) -> sqlx::Result<usize> {

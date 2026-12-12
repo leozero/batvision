@@ -4,6 +4,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  CloudOff,
   Film,
   HardDriveDownload,
   Info,
@@ -17,7 +18,7 @@ import { imageUrl, type Schemas } from "../lib/api";
 import { useDownloadsState } from "../lib/desktop";
 import { episodeCode, formatRuntime, progressRatio } from "../lib/format";
 import { pickRating, Rating } from "./rating";
-import { buttonClass, cx, ProgressBar, Skeleton } from "./ui";
+import { buttonClass, cx, ProgressBar, Skeleton, Spinner } from "./ui";
 
 /** Image that fades in once loaded, with a placeholder when missing or broken. */
 export function Img({
@@ -405,20 +406,59 @@ export function PosterGrid({ children }: { children: ReactNode }) {
   );
 }
 
-/** Calls `onVisible` when scrolled into view (infinite lists). */
-export function LoadMore({ onVisible, active }: { onVisible: () => void; active: boolean }) {
+/** The pages an infinite list needs to say where its next page stands. */
+type NextPage = {
+  hasNextPage: boolean;
+  isFetchingNextPage: boolean;
+  isFetchNextPageError: boolean;
+  fetchNextPage: () => unknown;
+};
+
+/**
+ * Loads the next page when scrolled into view (infinite lists). A page that failed, once
+ * its retries are spent, is not asked for again on its own: it says so and offers a retry.
+ */
+export function LoadMore({ query }: { query: NextPage }) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
+  const active = hasNextPage && !isFetchingNextPage && !isFetchNextPageError;
   useEffect(() => {
     const el = ref.current;
     if (!el || !active) return;
     const observer = new IntersectionObserver(
-      (entries) => entries[0]?.isIntersecting && onVisible(),
+      (entries) => entries[0]?.isIntersecting && fetchNextPage(),
       {
         rootMargin: "800px",
       },
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [onVisible, active]);
-  return <div ref={ref} className="h-px" />;
+  }, [fetchNextPage, active]);
+  return (
+    <>
+      <div ref={ref} className="h-px" />
+      {isFetchingNextPage ? (
+        <div className="flex justify-center py-8 text-accent">
+          <Spinner />
+        </div>
+      ) : isFetchNextPageError ? (
+        <div
+          role="alert"
+          data-testid="load-more-error"
+          className="flex flex-wrap items-center justify-center gap-3 py-8 text-sm text-muted"
+        >
+          <CloudOff className="size-5 text-danger" />
+          {t("common.loadMoreError")}
+          <button
+            type="button"
+            onClick={() => void fetchNextPage()}
+            className={buttonClass({ variant: "secondary", size: "sm" })}
+          >
+            {t("common.retry")}
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
 }

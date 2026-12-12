@@ -23,6 +23,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private const val TAG = "batvision.sync"
@@ -47,8 +48,11 @@ data class Current(val key: String, val title: String, val received: Long, val t
  */
 class Engine private constructor(private val context: Context) {
   val store = Store(context)
-  var library = Library(folderFor(currentStorage()))
+  // An interrupted move (D119): its items are found in the folder it went to.
+  var library = Library(folderFor(currentStorage()), listOfNotNull(pendingStorage()?.let(::folderFor)))
     private set
+  /** Bytes moved and to move, while the downloads move to another storage (D119). */
+  @Volatile private var moving: Pair<Long, Long>? = null
   private val mutex = Mutex()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   // Written by the sync and by `cancel`, on different threads: together, under `planLock`.
@@ -70,6 +74,8 @@ class Engine private constructor(private val context: Context) {
   /** Items dropped by hand: a download of one stops at its next check (D74). */
   private val cancelled = java.util.Collections.synchronizedSet(mutableSetOf<String>())
   private var flushJob: Job? = null
+  /** Downloaded items the player uses: not deleted by a sync meanwhile (D114). */
+  private val playing = Playing()
   private val listeners = mutableSetOf<(Map<String, Any?>) -> Unit>()
   private var lastEmit = 0L
 
@@ -94,7 +100,13 @@ class Engine private constructor(private val context: Context) {
 
   // ---- Storage ----------------------------------------------------------------------------
 
-  private fun currentStorage() = context.getSharedPreferences("batvision.sync", Context.MODE_PRIVATE).getString("storageCurrent", "internal")!!
+  private fun prefs() = context.getSharedPreferences("batvision.sync", Context.MODE_PRIVATE)
+
+  /** Where the manifest is: the library is there until a move to the other storage is over. */
+  private fun currentStorage() = prefs().getString("storageCurrent", "internal")!!
+
+  /** Where a move under way, or interrupted, takes the downloads (D119). */
+  private fun pendingStorage() = prefs().getString("storageMoveTo", null)
 
   /** The SD card's app folder, when a removable card is mounted. */
   fun sdRoot(): File? = context.getExternalFilesDirs(null).drop(1).firstOrNull { dir ->
@@ -104,13 +116,31 @@ class Engine private constructor(private val context: Context) {
   private fun folderFor(storage: String): File =
     if (storage == "sd") File(sdRoot() ?: context.filesDir, "downloads") else File(context.filesDir, "downloads")
 
-  /** The server says where files go: move them when it changes (and the card is there). */
-  private fun followStorage(setting: String) {
+  /**
+   * The server says where files go: move them when it changes (and the card is there).
+   * Called within a sync, before its downloads: no transfer to stop first. Item by item,
+   * on an IO thread, resumed by the next sync when interrupted (D119).
+   */
+  private suspend fun followStorage(setting: String) {
     val target = if (setting == "sd" && sdRoot() == null) "internal" else setting
-    if (target == currentStorage() && library.folder == folderFor(target)) return
-    // Called within a sync, before its downloads: no transfer to stop first.
-    library.moveTo(folderFor(target))
-    context.getSharedPreferences("batvision.sync", Context.MODE_PRIVATE).edit().putString("storageCurrent", target).apply()
+    val to = folderFor(target)
+    if (target == currentStorage() && library.folder == to && pendingStorage() == null) return
+    // Written before the first file moves: a kill from here on finds the items in both folders.
+    prefs().edit().putString("storageMoveTo", target).commit()
+    library.elsewhere = (listOf(to) + library.elsewhere).distinct().filter { it.absoluteFile != library.folder.absoluteFile }
+    try {
+      withContext(Dispatchers.IO) {
+        val job = coroutineContext
+        library.moveTo(to, { job.ensureActive() }) { done, total ->
+          moving = done to total
+          emit(force = false)
+        }
+      }
+      prefs().edit().putString("storageCurrent", target).remove("storageMoveTo").commit()
+    } finally {
+      moving = null
+      emit()
+    }
   }
 
   // ---- Conditions -------------------------------------------------------------------------
@@ -147,7 +177,13 @@ class Engine private constructor(private val context: Context) {
     emit()
     try {
       val api = api()
-      flushProgress(api)
+      try {
+        flushProgress(api)
+      } catch (e: HttpError) {
+        // Records the server fails on stay for the next sync; the downloads go on (D115).
+        if (e.status == 401) throw e
+        Log.w(TAG, "offline progress not sent", e)
+      }
       do {
         replan = false
         val plan = api.plan(store.av1)
@@ -199,7 +235,8 @@ class Engine private constructor(private val context: Context) {
 
   private fun apply(api: Api, plan: Plan) {
     val decision = setPlan(plan.items)
-    for (key in decision.remove) library.remove(key)
+    // Being watched (D114): deleted at a sync after the player lets go of it.
+    for (key in decision.remove) if (!playing.inUse(key)) library.remove(key)
     for (action in decision.actions) {
       try {
         when (action) {
@@ -457,6 +494,7 @@ class Engine private constructor(private val context: Context) {
 
   fun reportProgress(kind: String, id: Long, positionMs: Long, played: Boolean) {
     library.get(itemKey(kind, id))?.let {
+      if (it.complete) playing.touch(it.key)
       library.put(it.copy(positionMs = positionMs, played = it.played || played, positionAt = now()))
     }
     store.addProgress(PendingProgress(kind, id, positionMs, played, now()))
@@ -475,9 +513,9 @@ class Engine private constructor(private val context: Context) {
     val pending = store.pendingProgress()
     if (pending.isEmpty()) return
     val batch = pending.take(1000)
-    api.progress(batch)
-    store.removeProgress(batch)
-    Log.i(TAG, "sent ${batch.size} offline progress record(s)")
+    val dropped = ProgressUpload.send(batch, api::progress, store::removeProgress)
+    for (p in dropped) Log.w(TAG, "progress for ${p.kind} ${p.id} refused by the server, dropped")
+    Log.i(TAG, "sent ${batch.size - dropped.size} offline progress record(s)")
     online = true
   }
 
@@ -485,6 +523,7 @@ class Engine private constructor(private val context: Context) {
 
   fun localPlayback(kind: String, id: Long): Map<String, Any?>? {
     val item = library.get(itemKey(kind, id))?.takeIf { it.complete } ?: return null
+    playing.touch(item.key)
     val dir = library.dir(item.key)
     return mapOf(
       "url" to File(dir, VIDEO).toURI().toString(),
@@ -557,6 +596,7 @@ class Engine private constructor(private val context: Context) {
       "lastError" to lastError,
       "storage" to currentStorage(),
       "sdAvailable" to (sdRoot() != null),
+      "moving" to moving?.let { (done, total) -> mapOf("doneBytes" to done, "totalBytes" to total) },
       "usedBytes" to records.values.sumOf { it.sizeBytes },
       "quotaBytes" to quota,
       "mobileBytesThisMonth" to store.mobileBytes(month()),

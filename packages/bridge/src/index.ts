@@ -87,6 +87,11 @@ export interface DownloadsState {
   lastSyncAt: number | null;
   lastError: string | null;
   folder: string;
+  /** The folder held downloads and is gone (an external disk unplugged): nothing syncs
+   * until it's back or another folder is chosen (D113). */
+  folderMissing: boolean;
+  /** The downloads are moving to `folder` (D119): syncs and downloads wait for it. */
+  moving: { folder: string; doneBytes: number; totalBytes: number } | null;
   usedBytes: number;
   quotaBytes: number | null;
   /** In the server's priority order. */
@@ -151,7 +156,7 @@ export interface DesktopBridge {
 
   settings(): Promise<DesktopSettings>;
   setLaunchAtLogin(enabled: boolean): Promise<DesktopSettings>;
-  /** Opens a folder picker and moves the downloads there. */
+  /** Opens a folder picker and starts moving the downloads there (`DownloadsState.moving`). */
   chooseFolder(): Promise<DesktopSettings>;
   openFolder(): Promise<void>;
 

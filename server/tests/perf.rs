@@ -1,4 +1,4 @@
-//! Timings of the hot paths on a large library (D117). Not run by default:
+//! Timings of the hot paths on a large library (D123). Not run by default:
 //! `cargo test --release --test perf -- --ignored --nocapture`. Needs ffmpeg.
 mod common;
 

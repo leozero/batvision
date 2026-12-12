@@ -388,7 +388,7 @@ pub fn encoders(state: &AppState) -> Encoders {
 /// The default version (the largest file, D102) of each item, with its video codec: a
 /// variant is shared by every user and device downloading the item, whatever version
 /// each one streams. Left out: items whose default file hasn't been analyzed (or has no
-/// video stream). One query for any number of items (D117).
+/// video stream). One query for any number of items (D123).
 async fn default_videos(
     state: &AppState,
     items: &[(PlayableKind, i64)],
@@ -513,7 +513,7 @@ pub async fn plan_for_device(
     .collect();
 
     // What each item needs, read for all of them at once: the plan of a device holding
-    // hundreds of items made several queries per item (D117).
+    // hundreds of items made several queries per item (D123).
     let keys: Vec<(PlayableKind, i64)> = expected.iter().map(|i| (i.kind, i.id)).collect();
     let ids_of = |kind: PlayableKind| {
         let ids: Vec<i64> = keys

@@ -98,7 +98,7 @@ pub struct HomeItem {
 }
 
 /// Cards for several items, in the order given, with a query per kind whatever their
-/// number: Home shows forty and a device's download plan can hold hundreds (D117).
+/// number: Home shows forty and a device's download plan can hold hundreds (D123).
 /// An item that isn't there (any more) is `NotFound`, as when each was read alone.
 pub async fn item_cards(
     state: &AppState,

@@ -82,7 +82,7 @@ pub async fn to_webvtt(
 
 /// Converts several embedded subtitles of a file to WebVTT in one read of it, one ffmpeg
 /// output per stream: the read is what takes minutes on a big file, and a file with six
-/// text tracks used to be read six times (D118). `work` holds the outputs meanwhile.
+/// text tracks used to be read six times (D124). `work` holds the outputs meanwhile.
 /// Results come in the order of `streams`. If the single pass fails (one track ffmpeg
 /// can't convert fails them all), each track is converted on its own, so that a bad one
 /// doesn't take the others down.

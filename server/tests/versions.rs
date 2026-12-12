@@ -374,7 +374,7 @@ async fn copies_of_an_episode_are_its_versions() {
 }
 
 /// The library pages read a file's facts from columns, filled with its analysis or, for
-/// files analyzed before the columns existed, at startup (D117).
+/// files analyzed before the columns existed, at startup (D123).
 #[tokio::test]
 async fn facts_of_files_analyzed_before_are_backfilled() {
     if !ffmpeg_available() {

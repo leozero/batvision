@@ -33,9 +33,26 @@ final class Store {
     set { defaults.set(newValue, forKey: "server") }
   }
 
+  /// The token once read. The keychain is slow, and it was asked for on every request,
+  /// every poster and every state sent to the interface. A failed read (in the background
+  /// before the first unlock) isn't kept: the next one tries again. Gone with the session.
+  private var cachedToken: String?
+  private let tokenLock = NSLock()
+
   var token: String? {
-    get { keychainRead("token") }
-    set { keychainWrite("token", newValue) }
+    get {
+      tokenLock.lock()
+      defer { tokenLock.unlock() }
+      if let cached = cachedToken { return cached }
+      cachedToken = keychainRead("token")
+      return cachedToken
+    }
+    set {
+      tokenLock.lock()
+      defer { tokenLock.unlock() }
+      keychainWrite("token", newValue)
+      cachedToken = newValue
+    }
   }
 
   /// This device's id on the server (from the sign-in).
@@ -70,12 +87,28 @@ final class Store {
     return defaults.string(forKey: "mobileMonth") == month ? Int64(defaults.integer(forKey: "mobileBytes")) : 0
   }
 
-  func addMobileBytes(month: String, bytes: Int64) {
+  /// `task`: the transfer they came in, which counts the rest when it ends (D120).
+  func addMobileBytes(month: String, bytes: Int64, task: Int? = nil) {
     let total = mobileBytes(month: month) + bytes
     lock.lock()
     defer { lock.unlock() }
     defaults.set(month, forKey: "mobileMonth")
     defaults.set(Int(total), forKey: "mobileBytes")
+    if let task {
+      var counted = defaults.dictionary(forKey: "mobileCounted") as? [String: Int] ?? [:]
+      counted[String(task), default: 0] += Int(bytes)
+      defaults.set(counted, forKey: "mobileCounted")
+    }
+  }
+
+  /// Mobile bytes counted as they came in a transfer, forgotten as it ends (D120).
+  func takeMobileCounted(task: Int) -> Int64 {
+    lock.lock()
+    defer { lock.unlock() }
+    var counted = defaults.dictionary(forKey: "mobileCounted") as? [String: Int] ?? [:]
+    let bytes = counted.removeValue(forKey: String(task)) ?? 0
+    defaults.set(counted, forKey: "mobileCounted")
+    return Int64(bytes)
   }
 
   func pendingProgress() -> [PendingProgress] {

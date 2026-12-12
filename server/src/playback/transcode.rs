@@ -28,6 +28,22 @@ const START_HEADROOM: u64 = 2_000_000_000;
 #[error("not enough disk space for a new transcode")]
 pub struct NoSpace;
 
+/// No session could start: the server already runs as many ffmpeg as it allows.
+#[derive(Debug, thiserror::Error)]
+#[error("the server is already transcoding as much as it allows")]
+pub struct Busy;
+
+/// How many ffmpeg may run at once (finished sessions, which only hold files, don't
+/// count). Each one can take a CPU core or an NVENC session, and devices sign in freely,
+/// so without a cap one account could start enough of them to stall everyone's playback.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Per user: a new start stops that user's oldest running session.
+    pub per_user: usize,
+    /// For the whole server: a start beyond it is refused with [`Busy`].
+    pub global: usize,
+}
+
 /// Which H.264 encoder to use when the video must be re-encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VideoEncoder {
@@ -270,7 +286,9 @@ fn audio_and_hls_args(args: &mut Vec<String>, plan: &Plan, out_dir: &Path) {
 struct Session {
     child: Child,
     dir: PathBuf,
+    user_id: i64,
     device_id: i64,
+    started_at: Instant,
     last_access: Instant,
     /// What ffmpeg was asked, while a failed GPU transcode can still be tried on the
     /// CPU (D57): taken once.
@@ -284,6 +302,7 @@ pub struct TranscodeManager {
     ffmpeg: PathBuf,
     /// Free space kept on the cache volume (`BATVISION_MIN_FREE_GB`).
     min_free_bytes: u64,
+    limits: Limits,
     sessions: Mutex<HashMap<String, Session>>,
     /// Held for a whole `start`: two quick starts for one device (a double tap, a quality
     /// switch) would otherwise both see no previous session and leave two ffmpeg running.
@@ -291,11 +310,12 @@ pub struct TranscodeManager {
 }
 
 impl TranscodeManager {
-    pub fn new(root: PathBuf, ffmpeg: PathBuf, min_free_bytes: u64) -> Self {
+    pub fn new(root: PathBuf, ffmpeg: PathBuf, min_free_bytes: u64, limits: Limits) -> Self {
         Self {
             root,
             ffmpeg,
             min_free_bytes,
+            limits,
             sessions: Mutex::new(HashMap::new()),
             starting: Mutex::new(()),
         }
@@ -306,10 +326,12 @@ impl TranscodeManager {
         let _ = std::fs::remove_dir_all(&self.root);
     }
 
-    /// Starts a session for `device_id`, stopping its previous one. Returns its id, or a
-    /// [`NoSpace`] error when the cache volume is full.
+    /// Starts a session for `device_id`, stopping its previous one and, past the per-user
+    /// cap, `user_id`'s oldest running one. Returns its id, or a [`Busy`] error when the
+    /// server-wide cap is reached, or [`NoSpace`] when the cache volume is full.
     pub fn start(
         &self,
+        user_id: i64,
         device_id: i64,
         job: &TranscodeJob,
         source_height: Option<i64>,
@@ -325,6 +347,13 @@ impl TranscodeManager {
             .collect();
         for id in previous {
             self.stop(&id);
+        }
+        while let Some(oldest) = self.oldest_running_over(user_id, self.limits.per_user) {
+            tracing::info!(session = %&oldest[..8], user_id, "transcodes per user capped: stopping the oldest");
+            self.stop(&oldest);
+        }
+        if self.running(|_| true).len() >= self.limits.global {
+            return Err(Busy.into());
         }
         if !self.make_room(START_HEADROOM) {
             return Err(NoSpace.into());
@@ -349,7 +378,9 @@ impl TranscodeManager {
             Session {
                 child,
                 dir,
+                user_id,
                 device_id,
+                started_at: Instant::now(),
                 last_access: Instant::now(),
                 cpu_fallback: (job.plan.method == Method::Transcode
                     && (job.encoder == VideoEncoder::Nvenc || job.gpu.is_some()))
@@ -363,6 +394,31 @@ impl TranscodeManager {
             },
         );
         Ok(id)
+    }
+
+    /// Ids and start times of the sessions whose ffmpeg still runs, among those `keep` picks.
+    fn running(&self, keep: impl Fn(&Session) -> bool) -> Vec<(String, Instant)> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .filter(|(_, s)| keep(s))
+            .filter_map(|(id, s)| {
+                matches!(s.child.try_wait(), Ok(None)).then(|| (id.clone(), s.started_at))
+            })
+            .collect()
+    }
+
+    /// `user_id`'s oldest running session when they already run `cap` or more.
+    fn oldest_running_over(&self, user_id: i64, cap: usize) -> Option<String> {
+        let running = self.running(|s| s.user_id == user_id);
+        if running.len() < cap {
+            return None;
+        }
+        running
+            .into_iter()
+            .min_by_key(|(_, at)| *at)
+            .map(|(id, _)| id)
     }
 
     /// Lists a WebVTT subtitle next to the stream (D88): see `hls_playlists`.
@@ -726,6 +782,50 @@ mod tests {
         j.encoder = VideoEncoder::Software;
         assert!(!joined(&j).contains("cuda"));
         assert_eq!(scaled_size(3840, 1606, 720), (1722, 720));
+    }
+
+    /// A manager whose "ffmpeg" is a script that waits: sessions stay running.
+    fn sleeping_manager(dir: &Path, per_user: usize, global: usize) -> TranscodeManager {
+        use std::os::unix::fs::PermissionsExt;
+        let ffmpeg = dir.join("ffmpeg");
+        std::fs::write(&ffmpeg, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&ffmpeg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        TranscodeManager::new(
+            dir.join("transcodes"),
+            ffmpeg,
+            0,
+            Limits { per_user, global },
+        )
+    }
+
+    #[tokio::test]
+    async fn a_user_past_the_cap_loses_their_oldest_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = sleeping_manager(dir.path(), 2, 10);
+        let job = job(Method::Transcode);
+        let first = manager.start(1, 10, &job, None).unwrap();
+        let second = manager.start(1, 11, &job, None).unwrap();
+        let other_user = manager.start(2, 20, &job, None).unwrap();
+        let third = manager.start(1, 12, &job, None).unwrap();
+        assert!(manager.owner(&first).is_none(), "the oldest went");
+        for id in [&second, &third, &other_user] {
+            assert!(manager.is_running(id));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_server_refuses_past_its_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = sleeping_manager(dir.path(), 5, 2);
+        let job = job(Method::Transcode);
+        manager.start(1, 10, &job, None).unwrap();
+        let second = manager.start(2, 20, &job, None).unwrap();
+        let err = manager.start(3, 30, &job, None).unwrap_err();
+        assert!(err.is::<Busy>());
+        // A device replacing its own session doesn't need a free slot.
+        let replaced = manager.start(2, 20, &job, None).unwrap();
+        assert!(manager.owner(&second).is_none());
+        assert!(manager.is_running(&replaced));
     }
 
     #[test]

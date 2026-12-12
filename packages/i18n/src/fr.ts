@@ -20,6 +20,7 @@ export const fr = {
     next: "Suivant",
     retry: "Réessayer",
     loadError: "Le chargement a échoué.",
+    loadMoreError: "Les titres suivants n'ont pas pu être chargés.",
   },
   nav: {
     downloads: "Téléchargements",
@@ -101,6 +102,10 @@ export const fr = {
     upstream_error: "Le service externe ne répond pas.",
     storage_full:
       "Le disque du serveur est plein : la lecture ne peut pas démarrer pour l'instant.",
+    unknown_version: "Ce fichier n'est pas une version de ce titre.",
+    rejected: "Le serveur a refusé la demande.",
+    transcode_busy:
+      "Le serveur convertit déjà trop de vidéos à la fois : réessayez dans un instant.",
     internal: "Erreur du serveur.",
   },
   home: {
@@ -357,6 +362,7 @@ export const fr = {
     storagePhone: "Téléphone",
     storageSd: "Carte SD",
     sdMissing: "Aucune carte SD détectée : les fichiers restent sur le téléphone.",
+    storageMoving: "Déplacement des téléchargements : {{done}} sur {{total}}…",
     storageHint: {
       internal: "Dans la mémoire du téléphone, réservée à l'app.",
       sd: "Sur la carte SD. Les fichiers déjà téléchargés y sont déplacés.",
@@ -430,6 +436,9 @@ export const fr = {
     folder: "Dossier",
     chooseFolder: "Changer…",
     openFolder: "Ouvrir le dossier",
+    moving: "Déplacement vers {{folder}} : {{done}} sur {{total}}…",
+    folderMissing:
+      "Le dossier des téléchargements est introuvable ({{folder}}) : son disque est-il branché ? La synchronisation l'attend, ou un autre dossier.",
     used: "{{used}} utilisés sur {{quota}}",
     usedNoQuota: "{{used}} utilisés",
     pause: "Mettre en pause",

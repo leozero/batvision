@@ -1,9 +1,20 @@
 name: Docker image
 
 on:
-  push:
+  # main: once CI has passed on the commit. `latest` is what the server deploys: it must
+  # never carry a commit CI failed or hasn't finished checking.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
+  push:
     tags: ["v*"]
+  # A change to the image is built (not pushed) before it is merged.
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .github/workflows/docker.yml
   workflow_dispatch:
 
 permissions:
@@ -12,17 +23,33 @@ permissions:
 
 jobs:
   image:
+    # `branches: [main]` also matches a fork's pull request from its own `main`: only a
+    # push to this repository's main counts.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    env:
+      # The commit CI checked, not whatever main is now.
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      PUSH: ${{ github.event_name != 'pull_request' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
       # The server reports its Cargo version (/api/health): it must be the tag's.
       - name: Check the tag matches the server version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           server=$(sed -n 's/^version = "\(.*\)"/\1/p' server/Cargo.toml | head -1)
           test "$GITHUB_REF_NAME" = "v$server" || { echo "::error::Tag $GITHUB_REF_NAME doesn't match server/Cargo.toml ($server)"; exit 1; }
+      - id: short
+        run: echo "sha=${SHA::7}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
+      - if: env.PUSH == 'true'
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -32,16 +59,19 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/batvision
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=sha
+            type=raw,value=latest,enable=${{ github.event_name == 'workflow_run' }}
+            type=raw,value=sha-${{ steps.short.outputs.sha }}
             type=semver,pattern={{version}}
+          labels: |
+            org.opencontainers.image.revision=${{ env.SHA }}
       - uses: docker/build-push-action@v7
         with:
           context: .
           # The media server (RTX 5060) is x86_64.
           platforms: linux/amd64
-          push: true
+          push: ${{ env.PUSH == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Pull requests read the cache but don't fill the quota with their layers.
+          cache-to: ${{ env.PUSH == 'true' && 'type=gha,mode=max' || '' }}

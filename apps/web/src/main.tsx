@@ -5,10 +5,13 @@ import { RouterProvider } from "@tanstack/react-router";
 import { MotionConfig } from "motion/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { Toaster } from "./components/Toaster";
 import i18n, { uiLanguageFor } from "./i18n";
 import { ApiError } from "./lib/api";
 import { desktop, isUnreachable, loadDesktopInfo, reportAv1Support } from "./lib/desktop";
+import { errorText } from "./lib/errors";
 import { meQuery } from "./lib/queries";
+import { showToast } from "./lib/toast";
 import { makeRouter } from "./router";
 
 const queryClient: QueryClient = new QueryClient({
@@ -29,7 +32,14 @@ const queryClient: QueryClient = new QueryClient({
     },
   }),
   mutationCache: new MutationCache({
-    onError: signedOut,
+    onError: (error, _variables, _context, mutation) => {
+      signedOut(error);
+      // An action that failed says so: inline where the page has room for it
+      // (`meta.inlineError`), here otherwise. An expired session goes to sign-in instead.
+      if (mutation.meta?.inlineError) return;
+      if (error instanceof ApiError && error.code === "unauthenticated") return;
+      showToast(errorText(i18n.t, error));
+    },
   }),
 });
 const router = makeRouter(queryClient);
@@ -72,6 +82,7 @@ createRoot(root).render(
       {/* The system's "reduce motion" setting also stops the JS-driven animations. */}
       <MotionConfig reducedMotion="user">
         <RouterProvider router={router} />
+        <Toaster />
       </MotionConfig>
     </QueryClientProvider>
   </StrictMode>,

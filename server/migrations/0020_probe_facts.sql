@@ -1,5 +1,5 @@
 -- What the library pages and the download plan read from a file's analysis, kept beside
--- the ffprobe JSON so that they don't parse it on every request (D117). Written with
+-- the ffprobe JSON so that they don't parse it on every request (D123). Written with
 -- probe_json by `scanner::store_probe`, and cleared with it when the file changes.
 -- `audio_languages` (a JSON array of ISO 639-2 codes, normalized, without repeats) is set
 -- for every analyzed file, '[]' if the JSON can't be read: NULL with a probe_json means

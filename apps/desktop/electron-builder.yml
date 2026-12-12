@@ -15,6 +15,24 @@ extraResources:
   - from: resources
     to: .
     filter: ["*.png"]
+# Electron fuses (D121), flipped in the binary before signing: no running as plain Node
+# (ELECTRON_RUN_AS_NODE), no NODE_OPTIONS, no --inspect, cookies encrypted with the OS
+# keychain, app code only from app.asar, whose integrity is checked on macOS and Windows
+# (Linux has no such check), no extra privileges for file:// pages (none are loaded).
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableCookieEncryption: true
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
+  # Unsigned builds (D55): flipping fuses breaks the arm64 ad-hoc signature, made again here.
+  resetAdHocDarwinSignature: true
+toolsets:
+  # The static AppImage runtime: starts without libfuse2, which Ubuntu 24.04 no longer
+  # installs (D121). Its AppRun adds --no-sandbox where user namespaces are restricted.
+  appimage: "1.0.3"
 mac:
   category: public.app-category.entertainment
   target:

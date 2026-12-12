@@ -1,6 +1,6 @@
 mod common;
 
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use common::{TestApp, test_config};
 
 #[tokio::test]
@@ -64,6 +64,36 @@ async fn spa_routes_fall_back_to_index() {
     let (status, body) = app.get("/series/42", None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.as_str().unwrap().contains("spa"));
+}
+
+#[tokio::test]
+async fn pages_and_api_carry_security_headers() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("index.html"), "<html>spa</html>").unwrap();
+    let mut config = test_config();
+    config.web_dir = Some(dir.path().into());
+    let app = TestApp::with_config(config).await;
+
+    let (_, page, _) = app
+        .request_with_headers(Method::GET, "/movies/1", &[], None)
+        .await;
+    let csp = page["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("default-src 'self'"), "{csp}");
+    assert!(csp.contains("media-src 'self' blob:"), "{csp}");
+    assert!(!csp.contains("sandbox"), "{csp}");
+
+    // Every API response, an image proxied from TMDB (maybe an SVG) or an error alike.
+    for uri in ["/api/health", "/api/images/w342/x.svg", "/api/nope"] {
+        let (_, api, _) = app.request_with_headers(Method::GET, uri, &[], None).await;
+        let csp = api["content-security-policy"].to_str().unwrap();
+        assert!(
+            csp.contains("sandbox") && csp.contains("default-src 'none'"),
+            "{uri}: {csp}"
+        );
+        assert_eq!(api["x-content-type-options"], "nosniff");
+        assert_eq!(api["referrer-policy"], "same-origin");
+    }
+    assert_eq!(page["x-content-type-options"], "nosniff");
 }
 
 #[tokio::test]

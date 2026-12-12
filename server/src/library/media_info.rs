@@ -220,7 +220,7 @@ pub fn parse(probe_json: &str) -> anyhow::Result<MediaInfo> {
 
 /// What the library pages and the download plan read from a file's analysis, kept in
 /// `media_files` columns: parsing a whole ffprobe JSON per file on every request was most
-/// of their time (D117).
+/// of their time (D123).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProbeFacts {
     pub duration_ms: Option<i64>,

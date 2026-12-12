@@ -93,7 +93,7 @@ struct FileRow {
 }
 
 /// The versions of an item, largest first. From the facts kept in columns, not the
-/// ffprobe JSON: every movie and episode page lists them (D117).
+/// ffprobe JSON: every movie and episode page lists them (D123).
 pub async fn list(db: &Db, user_id: i64, kind: &str, item_id: i64) -> sqlx::Result<Vec<Version>> {
     let rows: Vec<FileRow> = sqlx::query_as(
         "SELECT id, path, size_bytes, duration_ms, video_codec, width, height, hdr, audio_languages

@@ -213,7 +213,10 @@ fn kind_str(kind: TrackKind) -> &'static str {
 
 #[utoipa::path(post, path = "/api/playback", tag = "playback", security(("bearer" = [])),
     request_body = PlaybackRequest,
-    responses((status = 200, body = PlaybackInfo), (status = 404, body = crate::error::ErrorBody)))]
+    responses(
+        (status = 200, body = PlaybackInfo),
+        (status = 404, body = crate::error::ErrorBody),
+        (status = 503, description = "`transcode_busy` (the server's transcode cap is reached) or `storage_full`", body = crate::error::ErrorBody)))]
 pub async fn start(
     State(state): State<AppState>,
     current: CurrentDevice,
@@ -409,10 +412,12 @@ pub async fn start(
         let source_height = info.video.as_ref().and_then(|v| v.height);
         let session = state
             .transcodes
-            .start(current.device_id, &job, source_height)
+            .start(current.user.id, current.device_id, &job, source_height)
             .map_err(|e| {
                 if e.is::<playback::transcode::NoSpace>() {
                     ApiError::unavailable("storage_full", e.to_string())
+                } else if e.is::<playback::transcode::Busy>() {
+                    ApiError::unavailable("transcode_busy", e.to_string())
                 } else {
                     ApiError::Internal(e)
                 }
@@ -832,7 +837,7 @@ pub async fn subtitle(
             let db = state.db.clone();
             tokio::spawn(async move {
                 // One at a time per video file, as all its text tracks come out of one
-                // read (D118): asking for another track meanwhile waits for that read
+                // read (D124): asking for another track meanwhile waits for that read
                 // and finds it done.
                 let lock_key = match stream {
                     Some((f, _)) => dir.join(format!("{f}_{modified}")),

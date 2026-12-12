@@ -58,6 +58,20 @@ pnpm --filter @batvision/desktop start
 
 On first launch it asks for the server address (`http://127.0.0.1:8420` for a local server). Downloads go to `Videos/BatVision` by default. Installers for macOS, Windows and Linux (unsigned for now) are on the [releases page](https://github.com/leozero/batvision/releases), or built locally with `pnpm --filter @batvision/desktop dist`. To publish a release, set the version in `apps/desktop/package.json`, `apps/mobile/package.json`, `apps/mobile/app.json` and `server/Cargo.toml`, and push a matching `v*` tag: installed apps pick it up (Windows and Linux update themselves, macOS shows a download banner).
 
+On Ubuntu 24.04 and later, unprivileged user namespaces are restricted: the AppImage then starts without Chromium's sandbox (it adds `--no-sandbox` itself). To keep the sandbox, allow them for BatVision with an AppArmor profile, adjusting the path to where the AppImage is (D121):
+
+```bash
+sudo tee /etc/apparmor.d/batvision <<'PROFILE'
+abi <abi/4.0>,
+include <tunables/global>
+profile batvision /home/*/Applications/batvision-*.AppImage flags=(unconfined) {
+  userns,
+  include if exists <local/batvision>
+}
+PROFILE
+sudo apparmor_parser -r /etc/apparmor.d/batvision
+```
+
 ### Android app
 
 Needs the Android SDK and JDK 17 or later (Android Studio's own is fine: `export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`). The `android/` folder is generated, never edited by hand:
@@ -154,13 +168,15 @@ pnpm --filter @batvision/api-client generate
 | `BATVISION_SECURE_COOKIES`        | `true`         | `Secure` flag on the session cookie (disable only for plain-HTTP local testing)                                                                            |
 | `BATVISION_ENCODE_CACHE_GB`       | `50`           | Size budget of the download versions cache                                                                                                                 |
 | `BATVISION_ENCODE_CONCURRENCY`    | `1`            | Download versions encoded at the same time                                                                                                                 |
+| `BATVISION_MAX_TRANSCODES`        | `8`            | Live transcodes (ffmpeg) for the whole server; beyond, playback that needs one is refused for a moment                                                     |
+| `BATVISION_MAX_USER_TRANSCODES`   | `3`            | Live transcodes per user; a new one stops that user's oldest                                                                                               |
 | `BATVISION_SETUP_TOKEN`           | —              | Fixed first-run setup token (16+ characters) instead of a random one                                                                                       |
 | `BATVISION_RESET_ADMIN`           | —              | Username of a locked-out administrator: at startup, gives the account a temporary password (printed in the logs) and removes its 2FA. Remove it afterwards |
 | `RUST_LOG`                        | `info`         | Log level                                                                                                                                                  |
 
 ## Deployment (Dokploy)
 
-1. **Image:** every push to `main` publishes `ghcr.io/<owner>/batvision:latest` (`Docker image` workflow). If the GHCR package is private, add a GHCR registry in Dokploy with a token that has `read:packages`.
+1. **Image:** every push to `main` publishes `ghcr.io/<owner>/batvision:latest` once CI has passed on it (`Docker image` workflow); a `v*` tag publishes its version. If the GHCR package is private, add a GHCR registry in Dokploy with a token that has `read:packages`.
 2. **Host:** `nvidia-container-toolkit` must be installed.
 3. **In Dokploy:** create a **Compose** service pointing at this repository, using `docker-compose.yml`.
 4. **Variables:** copy [.env.example](.env.example) into the _Environment_ tab and adjust the paths.

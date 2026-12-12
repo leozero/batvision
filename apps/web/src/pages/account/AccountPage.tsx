@@ -236,6 +236,7 @@ function PasswordCard() {
   const [next, setNext] = useState("");
   const [done, setDone] = useState(false);
   const change = useMutation({
+    meta: { inlineError: true },
     mutationFn: () =>
       call(
         api.PUT("/api/me/password", { body: { current_password: current, new_password: next } }),
@@ -480,10 +481,12 @@ function QuickConnectCard() {
   // The device behind the code, shown before approving: a link carrying a code can come
   // from anyone, and approving signs that device in with this account.
   const inspect = useMutation({
+    meta: { inlineError: true },
     mutationFn: (value: string) =>
       call(api.POST("/api/auth/quick-connect/inspect", { body: { code: value } })),
   });
   const approve = useMutation({
+    meta: { inlineError: true },
     mutationFn: () => call(api.POST("/api/auth/quick-connect/approve", { body: { code } })),
     onSuccess: () => {
       setDone(true);

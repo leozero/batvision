@@ -7,18 +7,11 @@ import { useTranslation } from "react-i18next";
 import { LogoMark } from "../components/Logo";
 import { Button, ErrorText, Field, Input } from "../components/ui";
 import { ApiError, api, call, thisDevice } from "../lib/api";
+import { errorText } from "../lib/errors";
 
 function useErrorMessage() {
   const { t } = useTranslation();
-  return (e: unknown) => {
-    if (e instanceof ApiError) {
-      if (e.code === "too_many_attempts")
-        return t("errors.tooManyAttempts", { seconds: e.retryAfter ?? 30 });
-      const key = `errors.${e.code}`;
-      return t(key, { defaultValue: e.message });
-    }
-    return t("errors.network");
-  };
+  return (e: unknown) => errorText(t, e);
 }
 
 /** Full-screen backdrop with an animated glow, shared by the sign-in pages. */

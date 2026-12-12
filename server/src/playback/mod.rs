@@ -70,7 +70,7 @@ pub async fn original_language(
     Ok(language.flatten().as_deref().and_then(normalize_language))
 }
 
-/// `original_language` of many items in two queries (a device's download plan, D117).
+/// `original_language` of many items in two queries (a device's download plan, D123).
 /// Items that don't exist are left out.
 pub async fn original_languages(
     db: &crate::db::Db,

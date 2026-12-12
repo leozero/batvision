@@ -198,6 +198,8 @@ export default function Player() {
   const duration = (local?.durationMs ?? info?.duration_ms ?? 0) / 1000;
 
   // ---- Session ---------------------------------------------------------------------------
+  // Counts the calls to `start`: only the answer to the latest one is used (as on the web).
+  const startSeq = useRef(0);
   const start = useCallback(
     async (
       opts: {
@@ -210,6 +212,8 @@ export default function Player() {
         version?: number;
       } = {},
     ) => {
+      startSeq.current += 1;
+      const seq = startSeq.current;
       setLoading(true);
       setError(null);
       setEnded(false);
@@ -239,12 +243,27 @@ export default function Player() {
           }),
         );
         const previous = infoRef.current;
+        // A newer request is on its way (taps on +10 s, a track then a seek), or the
+        // player closed: this answer is dropped, and the session it opened stopped.
+        if (seq !== startSeq.current) {
+          if (next.session_id && next.session_id !== previous?.session_id)
+            void api()
+              .POST("/api/playback/stop", { body: { session_id: next.session_id } })
+              .catch(() => {});
+          return;
+        }
         if (previous?.session_id && previous.session_id !== next.session_id)
           void api().POST("/api/playback/stop", { body: { session_id: previous.session_id } });
         setInfo(next);
       } catch (e) {
+        if (seq !== startSeq.current) return;
         if (e instanceof Unreachable && local) return;
-        setError(e instanceof ApiError ? e.message : t("player.error"));
+        // The server's stable code (a full disk, too many transcodes), translated.
+        setError(
+          e instanceof ApiError
+            ? t(`errors.${e.code}`, { defaultValue: e.message, seconds: 60 })
+            : t("player.error"),
+        );
         setLoading(false);
       }
     },
@@ -258,10 +277,14 @@ export default function Player() {
     });
   }, []);
 
-  // Start once; later restarts come from the controls.
+  // Start once; later restarts come from the controls. Closed: an answer still on its way
+  // is dropped, and its session stopped, by `start`.
   // biome-ignore lint/correctness/useExhaustiveDependencies: run on mount only
   useEffect(() => {
     void start();
+    return () => {
+      startSeq.current += 1;
+    };
   }, []);
 
   // ---- Progress --------------------------------------------------------------------------
