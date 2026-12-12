@@ -1,0 +1,34 @@
+name: Audit
+
+# Known vulnerabilities in the server's dependencies (RustSec). Apart from CI: an
+# advisory published today, with no fix yet, must not hold back every merge and the
+# `latest` image (which waits for CI); it shows up here, and Dependabot proposes the fix.
+on:
+  push:
+    branches: [main]
+    paths: ["server/Cargo.toml", "server/Cargo.lock", ".github/workflows/audit.yml"]
+  pull_request:
+    paths: ["server/Cargo.toml", "server/Cargo.lock", ".github/workflows/audit.yml"]
+  # New advisories appear without any commit.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      # Fails on vulnerabilities; unmaintained or yanked crates are reported, not fatal.
+      - run: cargo audit

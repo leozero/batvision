@@ -33,13 +33,24 @@ RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
 # ---- Runtime ----------------------------------------------------------------
 FROM debian:trixie-slim
 ARG TARGETARCH
-# jellyfin-ffmpeg: ffmpeg built for media servers (NVENC/NVDEC, tonemapping), pinned.
+# jellyfin-ffmpeg: ffmpeg built for media servers (NVENC/NVDEC, tonemapping), pinned by
+# version and by checksum: a release asset replaced on GitHub doesn't reach the image.
+# Bumping the version means new checksums, from the release's assets:
+#   gh api repos/jellyfin/jellyfin-ffmpeg/releases/tags/v<version> --jq '.assets[] | "\(.name) \(.digest)"'
 ARG JELLYFIN_FFMPEG_VERSION=8.1.3-2
+ARG JELLYFIN_FFMPEG_SHA256_AMD64=82bd7422530740af738891c54b548eadf9bb572ff875976eddbe231e6f02482b
+ARG JELLYFIN_FFMPEG_SHA256_ARM64=21e7f67d3fe70b4c757f8c5064f1317e2580a08b3b84460b7a79af0a99c1095f
 
-RUN apt-get update \
+RUN case "$TARGETARCH" in \
+      amd64) sha256="$JELLYFIN_FFMPEG_SHA256_AMD64" ;; \
+      arm64) sha256="$JELLYFIN_FFMPEG_SHA256_ARM64" ;; \
+      *) echo "no jellyfin-ffmpeg checksum for $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && curl -fsSL -o /tmp/ffmpeg.deb \
        "https://github.com/jellyfin/jellyfin-ffmpeg/releases/download/v${JELLYFIN_FFMPEG_VERSION}/jellyfin-ffmpeg8_${JELLYFIN_FFMPEG_VERSION}-trixie_${TARGETARCH}.deb" \
+    && echo "$sha256  /tmp/ffmpeg.deb" | sha256sum -c - \
     && apt-get install -y --no-install-recommends /tmp/ffmpeg.deb \
     && rm -rf /tmp/ffmpeg.deb /var/lib/apt/lists/*
 

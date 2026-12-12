@@ -6,10 +6,14 @@
     "node": ">=24"
   },
   "scripts": {
+    "prebuild": "node scripts/check-node.mjs",
     "build": "pnpm -r build",
+    "pretypecheck": "node scripts/check-node.mjs",
     "typecheck": "pnpm -r typecheck",
     "lint": "biome check .",
+    "pretest": "node scripts/check-node.mjs",
     "test": "pnpm -r test",
+    "pretest:e2e": "node scripts/check-node.mjs",
     "test:e2e": "pnpm -r test:e2e",
     "format": "biome check --write .",
     "demo": "node scripts/demo.mjs"

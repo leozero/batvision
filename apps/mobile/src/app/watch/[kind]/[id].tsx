@@ -258,7 +258,12 @@ export default function Player() {
       } catch (e) {
         if (seq !== startSeq.current) return;
         if (e instanceof Unreachable && local) return;
-        setError(e instanceof ApiError ? e.message : t("player.error"));
+        // The server's stable code (a full disk, too many transcodes), translated.
+        setError(
+          e instanceof ApiError
+            ? t(`errors.${e.code}`, { defaultValue: e.message, seconds: 60 })
+            : t("player.error"),
+        );
         setLoading(false);
       }
     },

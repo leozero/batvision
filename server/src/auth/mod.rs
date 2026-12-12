@@ -171,14 +171,28 @@ pub struct Challenge {
     pub attempts: u32,
 }
 
-#[derive(Default)]
 pub struct AuthState {
     pub login_limiter: rate_limit::RateLimiter,
+    /// Password failures on an account from every address together, for accounts
+    /// without 2FA (see `routes::auth::login`).
+    pub account_limiter: rate_limit::RateLimiter,
     /// Keyed by the hash of the challenge token.
     challenges: Mutex<HashMap<String, Challenge>>,
     pub quick_connect: quick_connect::QuickConnect,
     /// One-time token printed in the logs while no account exists.
     pub setup_token: Mutex<Option<String>>,
+}
+
+impl Default for AuthState {
+    fn default() -> Self {
+        Self {
+            login_limiter: rate_limit::RateLimiter::default(),
+            account_limiter: rate_limit::RateLimiter::new(rate_limit::Policy::shared()),
+            challenges: Mutex::default(),
+            quick_connect: quick_connect::QuickConnect::default(),
+            setup_token: Mutex::default(),
+        }
+    }
 }
 
 impl AuthState {

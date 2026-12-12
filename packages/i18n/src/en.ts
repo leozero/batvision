@@ -106,6 +106,7 @@ export const en: Shape<typeof fr> = {
     storage_full: "The server's disk is full: playback can't start for now.",
     unknown_version: "This file isn't a version of this title.",
     rejected: "The server refused the request.",
+    transcode_busy: "The server is converting too many videos at once: try again in a moment.",
     internal: "Server error.",
   },
   home: {

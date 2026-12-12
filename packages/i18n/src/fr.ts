@@ -104,6 +104,8 @@ export const fr = {
       "Le disque du serveur est plein : la lecture ne peut pas démarrer pour l'instant.",
     unknown_version: "Ce fichier n'est pas une version de ce titre.",
     rejected: "Le serveur a refusé la demande.",
+    transcode_busy:
+      "Le serveur convertit déjà trop de vidéos à la fois : réessayez dans un instant.",
     internal: "Erreur du serveur.",
   },
   home: {

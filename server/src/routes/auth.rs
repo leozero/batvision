@@ -58,7 +58,7 @@ pub async fn setup(
     Json(req): Json<SetupRequest>,
 ) -> ApiResult<Response> {
     req.device.validate()?;
-    let key = format!("setup:{ip}");
+    let key = format!("setup:{}", auth::rate_limit::ip_bucket(&ip));
     let limiter = &state.auth.login_limiter;
     if let Err(wait) = limiter.check(&[&key], Instant::now()) {
         return Err(ApiError::TooManyAttempts {
@@ -150,19 +150,38 @@ pub async fn login(
     Json(req): Json<LoginRequest>,
 ) -> ApiResult<Response> {
     req.device.validate()?;
-    let ip_key = format!("ip:{ip}");
-    let user_key = format!("user:{}", req.username.to_lowercase());
-    let limiter = &state.auth.login_limiter;
-    // Counted before the password is checked: a burst can't outrun the limiter.
-    limiter
-        .attempt(&[&ip_key, &user_key], Instant::now())
-        .map_err(too_many)?;
+    // Locks are per address and per (account, address), never per account alone: four
+    // wrong passwords an hour from anywhere used to keep `admin` locked for everyone,
+    // its owner included (D116).
+    let bucket = auth::rate_limit::ip_bucket(&ip);
+    let username = req.username.to_lowercase();
+    let ip_key = format!("ip:{bucket}");
+    let user_ip_key = format!("user:{username}@{bucket}");
+    let account_key = format!("user:{username}");
 
     let row: Option<(i64, String, bool)> =
         sqlx::query_as("SELECT id, password_hash, totp_enabled FROM users WHERE username = ?")
             .bind(&req.username)
             .fetch_optional(&state.db)
             .await?;
+    // An account without 2FA also has a counter shared by every address, roomier, so a
+    // botnet can't try a password from each of its addresses: a stranger can lock such
+    // an account. An account with 2FA has none: a right password only leads to the code,
+    // which has its own counter, so strangers can't lock its owner out. Unknown names
+    // count like accounts without 2FA, which only tells who has 2FA, not who exists.
+    let shared = !matches!(row, Some((_, _, true)));
+
+    // Counted before the password is checked: a burst can't outrun the limiter.
+    let limiter = &state.auth.login_limiter;
+    let now = Instant::now();
+    limiter
+        .attempt(&[&ip_key, &user_ip_key], now)
+        .map_err(too_many)?;
+    if shared && let Err(wait) = state.auth.account_limiter.attempt(&[&account_key], now) {
+        // Refused before any password was tried: not this address's failure.
+        limiter.forgive(&[&ip_key, &user_ip_key]);
+        return Err(too_many(wait));
+    }
 
     let hash = row
         .as_ref()
@@ -174,9 +193,10 @@ pub async fn login(
         Some((id, _, totp)) if valid => (id, totp),
         _ => return Err(ApiError::InvalidCredentials),
     };
-    // Only the account key is cleared: one valid account must not reset an IP's counter,
-    // which only gets this attempt back.
-    limiter.record_success(&[&user_key]);
+    // Only the account's keys are cleared: one valid account must not reset an IP's
+    // counter, which only gets this attempt back.
+    limiter.record_success(&[&user_ip_key]);
+    state.auth.account_limiter.record_success(&[&account_key]);
     limiter.forgive(&[&ip_key]);
 
     if totp_enabled {

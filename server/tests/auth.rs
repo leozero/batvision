@@ -152,33 +152,34 @@ async fn wrong_password_and_unknown_user_look_the_same() {
     assert_eq!(e1["code"], "invalid_credentials");
 }
 
+fn login_body(username: &str, password: &str) -> serde_json::Value {
+    json!({ "username": username, "password": password, "device": device("x", "web") })
+}
+
 #[tokio::test]
-async fn repeated_failures_lock_the_account() {
+async fn failures_lock_the_account_only_from_where_they_came() {
     let app = TestApp::new().await;
     app.setup_admin("admin").await;
-    let bad =
-        json!({ "username": "admin", "password": "wrong password!", "device": device("x", "web") });
-    for i in 0..5 {
-        // Different IPs: the per-account counter is what locks.
+    let attacker = "198.51.100.7";
+    for _ in 0..5 {
         let (status, _) = app
             .request_from(
                 Method::POST,
                 "/api/auth/login",
                 None,
-                Some(bad.clone()),
-                &format!("198.51.100.{i}"),
+                Some(login_body("admin", "wrong password!")),
+                attacker,
             )
             .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
-    let good = json!({ "username": "admin", "password": PASSWORD, "device": device("x", "web") });
     let (status, err) = app
         .request_from(
             Method::POST,
             "/api/auth/login",
             None,
-            Some(good),
-            "198.51.100.200",
+            Some(login_body("admin", PASSWORD)),
+            attacker,
         )
         .await;
     assert_eq!(
@@ -187,6 +188,126 @@ async fn repeated_failures_lock_the_account() {
         "even the right password waits"
     );
     assert_eq!(err["code"], "too_many_attempts");
+
+    // The owner, elsewhere, is not locked out.
+    let (status, body) = app
+        .request_from(
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(login_body("admin", PASSWORD)),
+            "192.0.2.50",
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn an_ipv6_client_is_counted_by_its_64() {
+    let app = TestApp::new().await;
+    app.setup_admin("admin").await;
+    for i in 0..5 {
+        app.request_from(
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(login_body("admin", "wrong password!")),
+            &format!("2001:db8:0:1::{i:x}"),
+        )
+        .await;
+    }
+    let (status, _) = app
+        .request_from(
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(login_body("admin", PASSWORD)),
+            "2001:db8:0:1::ffff",
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn many_addresses_cannot_lock_out_an_account_with_2fa() {
+    let app = TestApp::new().await;
+    app.ready_admin().await;
+    for i in 0..40 {
+        let (status, _) = app
+            .request_from(
+                Method::POST,
+                "/api/auth/login",
+                None,
+                Some(login_body("admin", "wrong password!")),
+                &format!("198.51.100.{i}"),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, body) = app
+        .request_from(
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(login_body("admin", PASSWORD)),
+            "192.0.2.50",
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "totp_required");
+}
+
+#[tokio::test]
+async fn many_addresses_lock_an_account_without_2fa() {
+    let app = TestApp::new().await;
+    app.setup_admin("admin").await;
+    for i in 0..20 {
+        let (status, _) = app
+            .request_from(
+                Method::POST,
+                "/api/auth/login",
+                None,
+                Some(login_body("admin", "wrong password!")),
+                &format!("198.51.100.{i}"),
+            )
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let owner = "192.0.2.50";
+    let (status, err) = app
+        .request_from(
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(login_body("admin", PASSWORD)),
+            owner,
+        )
+        .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(err["code"], "too_many_attempts");
+    // The refusal isn't held against the owner's address: other accounts still work.
+    for _ in 0..5 {
+        let (status, _) = app
+            .request_from(
+                Method::POST,
+                "/api/auth/login",
+                None,
+                Some(login_body("admin", PASSWORD)),
+                owner,
+            )
+            .await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    }
+    let (status, _) = app
+        .request_from(
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(login_body("nobody", "wrong password!")),
+            owner,
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
