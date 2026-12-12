@@ -15,12 +15,13 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    http::StatusCode,
+    http::{HeaderName, HeaderValue, StatusCode, header},
     routing::{delete, get, post},
 };
 use tokio::sync::RwLock;
 use tower_http::{
     services::{ServeDir, ServeFile},
+    set_header::SetResponseHeaderLayer,
     trace::TraceLayer,
 };
 use utoipa::{
@@ -201,6 +202,10 @@ impl AppState {
             config.cache_dir.join("transcodes"),
             config.ffmpeg.clone(),
             config.min_free_bytes(),
+            playback::transcode::Limits {
+                per_user: config.max_transcodes_per_user,
+                global: config.max_transcodes,
+            },
         ));
         let encoder = Arc::new(Encoder::new(
             db.clone(),
@@ -294,6 +299,23 @@ impl AppState {
             password,
         })
     }
+}
+
+/// The web app's policy: everything from this origin. hls.js plays through blob: URLs
+/// (Media Source) and may run its demuxer in a blob: worker; the 2FA QR code is a data:
+/// image; Radix injects `<style>` elements, hence inline styles. TMDB images come through
+/// `/api/images`, so no other origin is needed.
+const APP_CSP: &str = "default-src 'self'; script-src 'self'; \
+    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; \
+    worker-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; \
+    base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+/// API responses are data, never pages: opened directly (an SVG poster, a subtitle), they
+/// run no script and reach nothing, in a sandbox without this origin's cookies.
+const API_CSP: &str = "default-src 'none'; frame-ancestors 'none'; sandbox";
+
+fn header_layer(name: HeaderName, value: &'static str) -> SetResponseHeaderLayer<HeaderValue> {
+    SetResponseHeaderLayer::if_not_present(name, HeaderValue::from_static(value))
 }
 
 pub fn app(state: AppState) -> Router {
@@ -429,7 +451,11 @@ pub fn app(state: AppState) -> Router {
             get(home::get_preferences).put(home::put_preferences),
         )
         // Without this, unknown /api paths would inherit the SPA fallback and return HTML.
-        .fallback(|| async { StatusCode::NOT_FOUND });
+        .fallback(|| async { StatusCode::NOT_FOUND })
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(API_CSP),
+        ));
 
     let mut router = Router::new().nest("/api", api);
 
@@ -440,5 +466,12 @@ pub fn app(state: AppState) -> Router {
         router = router.fallback_service(ServeDir::new(web_dir).fallback(ServeFile::new(index)));
     }
 
-    router.layer(TraceLayer::new_for_http()).with_state(state)
+    router
+        // The API set its own policy first; everything else is the web app.
+        .layer(header_layer(header::CONTENT_SECURITY_POLICY, APP_CSP))
+        .layer(header_layer(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
+        // Item pages carry ids and a stream URL a token: nothing leaves for other sites.
+        .layer(header_layer(header::REFERRER_POLICY, "same-origin"))
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
 }
