@@ -1,0 +1,42 @@
+# Weekly update pull requests, grouped by ecosystem so they stay few (major versions
+# come one by one: they need reading). Security updates come as soon as an advisory is
+# published, whatever the schedule, once Dependabot security updates are on in the
+# repository's settings.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /server
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # The pnpm workspace: every app and package, one lockfile.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      javascript:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Base images (Node, Rust, Debian). jellyfin-ffmpeg is pinned by hand, with checksums.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      docker:
+        patterns: ["*"]

@@ -272,7 +272,9 @@ jobs:
           tail -30 "$RUNNER_TEMP/xcodebuild.log"
           echo "compiles through ccache: $(grep -c 'bin/ccache .*clang' "$RUNNER_TEMP/xcodebuild.log" || true)"
           ccache --show-stats --verbose
-      - if: always()
+      # Saved from main only (pull requests restore main's): one ~3 GB entry per commit
+      # of every branch would fill the repository's cache quota and evict the others.
+      - if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: ~/Library/Caches/ccache
