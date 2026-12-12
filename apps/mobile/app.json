@@ -2,7 +2,7 @@
   "expo": {
     "name": "BatVision",
     "slug": "batvision",
-    "version": "0.11.2",
+    "version": "0.11.3",
     "scheme": "batvision",
     "orientation": "default",
     "icon": "./assets/icon.png",
