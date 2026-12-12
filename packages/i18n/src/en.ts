@@ -25,6 +25,7 @@ export const en: Shape<typeof fr> = {
     next: "Next",
     retry: "Retry",
     loadError: "Loading failed.",
+    loadMoreError: "The next titles didn't load.",
   },
   nav: {
     downloads: "Downloads",
@@ -103,6 +104,8 @@ export const en: Shape<typeof fr> = {
     unreadable_file: "This file can't be read.",
     upstream_error: "The external service isn't responding.",
     storage_full: "The server's disk is full: playback can't start for now.",
+    unknown_version: "This file isn't a version of this title.",
+    rejected: "The server refused the request.",
     transcode_busy: "The server is converting too many videos at once: try again in a moment.",
     internal: "Server error.",
   },
@@ -428,6 +431,8 @@ export const en: Shape<typeof fr> = {
     folder: "Folder",
     chooseFolder: "Change…",
     openFolder: "Open folder",
+    folderMissing:
+      "The downloads folder can't be found ({{folder}}): is its disk plugged in? Syncing waits for it, or for another folder.",
     used: "{{used}} used of {{quota}}",
     usedNoQuota: "{{used}} used",
     pause: "Pause",

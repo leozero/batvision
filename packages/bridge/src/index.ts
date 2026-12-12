@@ -87,6 +87,9 @@ export interface DownloadsState {
   lastSyncAt: number | null;
   lastError: string | null;
   folder: string;
+  /** The folder held downloads and is gone (an external disk unplugged): nothing syncs
+   * until it's back or another folder is chosen (D113). */
+  folderMissing: boolean;
   usedBytes: number;
   quotaBytes: number | null;
   /** In the server's priority order. */

@@ -152,7 +152,7 @@ pub async fn login(
     req.device.validate()?;
     // Locks are per address and per (account, address), never per account alone: four
     // wrong passwords an hour from anywhere used to keep `admin` locked for everyone,
-    // its owner included (D113).
+    // its owner included (D116).
     let bucket = auth::rate_limit::ip_bucket(&ip);
     let username = req.username.to_lowercase();
     let ip_key = format!("ip:{bucket}");

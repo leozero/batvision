@@ -190,6 +190,12 @@ export function ThisComputerCard() {
           </div>
         </div>
 
+        {state.folderMissing ? (
+          <p role="alert" className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">
+            {t("desktop.folderMissing", { folder: state.folder })}
+          </p>
+        ) : null}
+
         <div>
           <p className="mb-2 text-sm">
             {state.quotaBytes

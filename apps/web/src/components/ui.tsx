@@ -5,6 +5,7 @@ import { CloudOff, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   type ButtonHTMLAttributes,
+  type ComponentProps,
   forwardRef,
   type InputHTMLAttributes,
   type ReactNode,
@@ -75,7 +76,7 @@ export function IconButton({
   className,
   children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+}: ComponentProps<"button"> & { label: string }) {
   return (
     <button
       type="button"

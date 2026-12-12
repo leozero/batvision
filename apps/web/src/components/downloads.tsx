@@ -60,6 +60,7 @@ export function WatchlistButton({ movie }: { movie: Schemas["MovieDetail"] }) {
     void qc.invalidateQueries({ queryKey: downloadsQuery.queryKey });
   };
   const toggle = useMutation({
+    meta: { inlineError: true },
     mutationFn: () => {
       const params = { params: { path: { movie_id: movie.id } } };
       return call(
@@ -141,6 +142,7 @@ export function DownloadMovieButton({ movie }: { movie: Schemas["MovieDetail"] }
   const [profile, setProfile] = useState("");
   const deviceId = device ?? defaultDevice(devices, current);
   const add = useMutation({
+    meta: { inlineError: true },
     mutationFn: () =>
       call(
         api.POST("/api/downloads/manual", {
@@ -230,6 +232,7 @@ export function DownloadSeriesButton({ series }: { series: Schemas["SeriesDetail
   const deviceId = device ?? defaultDevice(devices, current);
   const seasonNumber = season ?? seasons.find((s) => s.season_number > 0)?.season_number ?? 1;
   const subscribe = useMutation({
+    meta: { inlineError: true },
     mutationFn: () =>
       call(
         api.POST("/api/downloads/subscriptions", {

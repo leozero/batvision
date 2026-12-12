@@ -4,7 +4,7 @@ import { Search as SearchIcon, SearchX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PosterCard, PosterGrid } from "../components/media";
-import { EmptyState, Page, Spinner } from "../components/ui";
+import { EmptyState, LoadError, Page, Spinner } from "../components/ui";
 import { searchQuery } from "../lib/queries";
 
 export function SearchPage() {
@@ -22,10 +22,13 @@ export function SearchPage() {
     return () => clearTimeout(timer);
   }, [text, navigate]);
 
-  const { data, isFetching } = useQuery(searchQuery(debounced));
+  const { data, isFetching, isError, refetch } = useQuery(searchQuery(debounced));
+  const searching = debounced.trim().length >= 2;
+  // A failed search says so: not the answer to the previous one, nor "no results".
+  const failed = searching && isError;
   const total = (data?.movies.length ?? 0) + (data?.series.length ?? 0);
   // The query keeps its last answer while the next one loads: not under an emptied field.
-  const results = debounced.trim().length >= 2 ? data : undefined;
+  const results = searching && !failed ? data : undefined;
 
   return (
     <Page className="mx-auto max-w-[1800px] px-4 pt-6 sm:px-10">
@@ -45,7 +48,9 @@ export function SearchPage() {
         ) : null}
       </div>
 
-      {debounced.trim().length >= 2 && data && total === 0 ? (
+      {failed ? <LoadError onRetry={refetch} /> : null}
+
+      {results && total === 0 ? (
         <EmptyState
           icon={<SearchX className="size-8" />}
           title={t("search.noResults", { query: debounced })}

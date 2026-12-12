@@ -225,3 +225,12 @@ export const encodesQuery = queryOptions({
       ? 3000
       : false,
 });
+
+declare module "@tanstack/react-query" {
+  interface Register {
+    mutationMeta: {
+      /** The page shows this mutation's error itself: no toast. */
+      inlineError?: boolean;
+    };
+  }
+}

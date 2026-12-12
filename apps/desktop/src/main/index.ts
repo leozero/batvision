@@ -147,7 +147,8 @@ app.whenReady().then(() => {
       properties: ["openDirectory", "createDirectory"],
     });
     const folder = result.filePaths[0];
-    if (!result.canceled && folder && folder !== engine.library.folder)
+    // The same folder again, while it's missing: start over there (D113).
+    if (!result.canceled && folder && (folder !== engine.library.folder || engine.folderMissing))
       await engine.setFolder(folder);
     return settings();
   });

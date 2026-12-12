@@ -180,7 +180,7 @@ test("without the server, the offline library plays the local copy", async () =>
   // The copy holds both audio tracks: the menu lists them and switches in place.
   await page.mouse.move(400, 300);
   await page.getByRole("button", { name: "Audio et sous-titres" }).click();
-  await page.getByRole("button", { name: /^Anglais/ }).click();
+  await page.getByRole("menuitemradio", { name: /^Anglais/ }).click();
   await expect
     .poll(() =>
       video.evaluate((v) =>

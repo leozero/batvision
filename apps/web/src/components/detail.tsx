@@ -4,6 +4,7 @@ import { motion } from "motion/react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, call, imageUrl, type Schemas } from "../lib/api";
+import { errorText } from "../lib/errors";
 import { invalidateLibrary, meQuery } from "../lib/queries";
 import { Img } from "./media";
 import { Button, Dialog, ErrorText, Input, Spinner } from "./ui";
@@ -140,7 +141,7 @@ export function IdentifyButton({
         ),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(t, err));
     } finally {
       setBusy(null);
     }
@@ -156,7 +157,7 @@ export function IdentifyButton({
       invalidateLibrary(qc);
       setOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(t, err));
     } finally {
       setBusy(null);
     }

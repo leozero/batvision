@@ -70,6 +70,8 @@ class Engine private constructor(private val context: Context) {
   /** Items dropped by hand: a download of one stops at its next check (D74). */
   private val cancelled = java.util.Collections.synchronizedSet(mutableSetOf<String>())
   private var flushJob: Job? = null
+  /** Downloaded items the player uses: not deleted by a sync meanwhile (D114). */
+  private val playing = Playing()
   private val listeners = mutableSetOf<(Map<String, Any?>) -> Unit>()
   private var lastEmit = 0L
 
@@ -147,7 +149,13 @@ class Engine private constructor(private val context: Context) {
     emit()
     try {
       val api = api()
-      flushProgress(api)
+      try {
+        flushProgress(api)
+      } catch (e: HttpError) {
+        // Records the server fails on stay for the next sync; the downloads go on (D115).
+        if (e.status == 401) throw e
+        Log.w(TAG, "offline progress not sent", e)
+      }
       do {
         replan = false
         val plan = api.plan(store.av1)
@@ -199,7 +207,8 @@ class Engine private constructor(private val context: Context) {
 
   private fun apply(api: Api, plan: Plan) {
     val decision = setPlan(plan.items)
-    for (key in decision.remove) library.remove(key)
+    // Being watched (D114): deleted at a sync after the player lets go of it.
+    for (key in decision.remove) if (!playing.inUse(key)) library.remove(key)
     for (action in decision.actions) {
       try {
         when (action) {
@@ -457,6 +466,7 @@ class Engine private constructor(private val context: Context) {
 
   fun reportProgress(kind: String, id: Long, positionMs: Long, played: Boolean) {
     library.get(itemKey(kind, id))?.let {
+      if (it.complete) playing.touch(it.key)
       library.put(it.copy(positionMs = positionMs, played = it.played || played, positionAt = now()))
     }
     store.addProgress(PendingProgress(kind, id, positionMs, played, now()))
@@ -475,9 +485,9 @@ class Engine private constructor(private val context: Context) {
     val pending = store.pendingProgress()
     if (pending.isEmpty()) return
     val batch = pending.take(1000)
-    api.progress(batch)
-    store.removeProgress(batch)
-    Log.i(TAG, "sent ${batch.size} offline progress record(s)")
+    val dropped = ProgressUpload.send(batch, api::progress, store::removeProgress)
+    for (p in dropped) Log.w(TAG, "progress for ${p.kind} ${p.id} refused by the server, dropped")
+    Log.i(TAG, "sent ${batch.size - dropped.size} offline progress record(s)")
     online = true
   }
 
@@ -485,6 +495,7 @@ class Engine private constructor(private val context: Context) {
 
   fun localPlayback(kind: String, id: Long): Map<String, Any?>? {
     val item = library.get(itemKey(kind, id))?.takeIf { it.complete } ?: return null
+    playing.touch(item.key)
     val dir = library.dir(item.key)
     return mapOf(
       "url" to File(dir, VIDEO).toURI().toString(),

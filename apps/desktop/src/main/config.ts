@@ -22,6 +22,9 @@ interface ConfigData {
   av1: boolean | null;
   paused: boolean;
   pendingProgress: PendingProgress[];
+  /** The folder a download manifest was last seen in (D113): the same folder without its
+   * manifest is a disk that isn't there, not an empty library. */
+  libraryFolder: string | null;
 }
 
 /** `Videos/BatVision`, or the `Videos/Batvision` earlier versions created (case matters on Linux). */
@@ -44,6 +47,7 @@ export class Config {
       av1: null,
       paused: false,
       pendingProgress: [],
+      libraryFolder: null,
     });
   }
 
@@ -109,6 +113,14 @@ export class Config {
   }
   set paused(value: boolean) {
     this.data.paused = value;
+    this.save();
+  }
+
+  get libraryFolder() {
+    return this.data.libraryFolder ?? null;
+  }
+  set libraryFolder(value: string | null) {
+    this.data.libraryFolder = value;
     this.save();
   }
 
