@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # ---- Web client -------------------------------------------------------------
-FROM node:24-slim AS web
+FROM node:26-slim AS web
 WORKDIR /src
 RUN npm install -g pnpm@12.18.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -20,7 +20,7 @@ COPY apps/web apps/web
 RUN pnpm --filter @batvision/web build
 
 # ---- Server -----------------------------------------------------------------
-FROM rust:1.99-slim-trixie AS server
+FROM rust:1.100-slim-trixie AS server
 WORKDIR /src/server
 COPY server/Cargo.toml server/Cargo.lock ./
 COPY server/migrations migrations
