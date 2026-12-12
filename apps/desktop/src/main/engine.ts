@@ -124,13 +124,17 @@ export class Engine extends EventEmitter {
   /** The downloads folder held a library and is gone (D113). */
   private missing = false;
   private folderTimer: NodeJS.Timeout | null = null;
+  /** The downloads moving to another folder (D119). */
+  private moving: Promise<void> | null = null;
+  private moveProgress: { folder: string; doneBytes: number; totalBytes: number } | null = null;
 
   constructor(
     private config: Config,
     private server: ServerClient,
   ) {
     super();
-    this.library = new Library(config.folder);
+    const move = config.move;
+    this.library = new Library(config.folder, move ? [move.to, ...move.others] : []);
   }
 
   // ---- State for the interface ---------------------------------------------------------
@@ -156,6 +160,7 @@ export class Engine extends EventEmitter {
       lastError: this.lastError,
       folder: this.library.folder,
       folderMissing: this.missing,
+      moving: this.moveProgress,
       usedBytes: [...records.values()].reduce((n, r) => n + r.sizeBytes, 0),
       quotaBytes: this.quota,
       items,
@@ -230,7 +235,9 @@ export class Engine extends EventEmitter {
   // ---- Lifecycle -----------------------------------------------------------------------
 
   start() {
-    void this.sync();
+    // Interrupted by a crash or a quit: goes on from where it was, then syncs (D119).
+    if (this.config.move) void this.runMove();
+    else void this.sync();
   }
 
   private schedule() {
@@ -273,6 +280,8 @@ export class Engine extends EventEmitter {
    */
   async cancel(kind: "movie" | "episode", id: number) {
     await this.server.json("/api/downloads/cancel", { kind, id });
+    // Its files may be on their way to the new folder: deleted once they're there.
+    await this.moving;
     const key = itemKey(kind, id);
     if (this.downloading?.key === key) {
       this.abort?.abort();
@@ -289,20 +298,68 @@ export class Engine extends EventEmitter {
     void this.sync();
   }
 
+  /**
+   * Moves the downloads to `folder` (D119); resolves once they're there. Syncs and
+   * downloads wait for the move; the state shows how far it is.
+   */
   async setFolder(folder: string) {
+    if (this.moving) return this.moving;
+    if (folder === this.library.folder && !this.config.move && !this.missing) return;
     this.abort?.abort();
     // The download in progress lets go of its file before the folder moves, and the
     // loop has ended by the time the sync starts a new one.
     await this.loop;
-    // The same folder, chosen again while it's missing: start over there (D113).
-    if (folder !== this.library.folder) this.library.moveTo(folder);
-    else this.library.load();
-    this.config.folder = folder;
-    // Chosen by hand: what's there now is the library, even nothing.
-    this.config.libraryFolder = this.library.present() ? folder : null;
-    this.missing = false;
-    this.emitState();
-    void this.sync();
+    if (this.moving) return this.moving;
+    const pending = this.config.move;
+    if (folder === this.library.folder && !pending) {
+      // The same folder, chosen again while it's missing: start over there (D113).
+      this.library.load();
+      this.config.libraryFolder = this.library.present() ? folder : null;
+      this.missing = false;
+      this.emitState();
+      void this.sync();
+      return;
+    }
+    // Items an interrupted move left in its folder come along too.
+    const others = pending
+      ? [pending.to, ...pending.others].filter((f) => f !== folder && f !== this.library.folder)
+      : [];
+    this.config.move = { to: folder, others };
+    this.library.elsewhere = [folder, ...others];
+    return this.runMove();
+  }
+
+  /** The move in the config, from where it is. */
+  private runMove(): Promise<void> {
+    const move = this.config.move;
+    if (!move) return Promise.resolve();
+    this.moving = (async () => {
+      this.moveProgress = { folder: move.to, doneBytes: 0, totalBytes: 0 };
+      this.emitState();
+      try {
+        await this.library.moveTo(move.to, (doneBytes, totalBytes) => {
+          this.moveProgress = { folder: move.to, doneBytes, totalBytes };
+          this.emitState(false);
+        });
+        // The manifest is in the new folder: from now on the library is there.
+        this.config.folder = move.to;
+        this.config.move = null;
+        // Chosen by hand: what's there now is the library, even nothing.
+        this.config.libraryFolder = this.library.present() ? move.to : null;
+        this.missing = false;
+        this.lastError = null;
+      } catch (e) {
+        // Stays in the config: tried again at the next start, or by choosing a folder.
+        console.error(`moving the downloads to ${move.to} failed:`, e);
+        this.lastError = e instanceof Error ? e.message : String(e);
+      } finally {
+        this.moveProgress = null;
+        this.moving = null;
+        this.emitState();
+      }
+      if (!this.config.move) void this.sync();
+    })();
+    return this.moving;
   }
 
   /** The downloads folder can't be used right now (D113). */
@@ -354,7 +411,8 @@ export class Engine extends EventEmitter {
 
   /** The sync itself; the download loop calls it directly so `gone` survives. */
   private async refresh(): Promise<void> {
-    if (!this.server.ready) return;
+    // Syncs when it's over (D119).
+    if (!this.server.ready || this.moving || this.config.move) return;
     // Waits for the folder: comes back through its check (D113).
     if (this.checkFolder()) return;
     if (this.syncing) {
@@ -486,7 +544,15 @@ export class Engine extends EventEmitter {
 
   /** Starts the download loop if it isn't running. */
   kick() {
-    if (this.loop || this.config.paused || !this.server.ready || this.missing) return;
+    if (
+      this.loop ||
+      this.config.paused ||
+      !this.server.ready ||
+      this.missing ||
+      this.moving ||
+      this.config.move
+    )
+      return;
     this.loop = this.runLoop().finally(() => {
       this.loop = null;
     });

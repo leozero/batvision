@@ -23,6 +23,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 private const val TAG = "batvision.sync"
@@ -47,8 +48,11 @@ data class Current(val key: String, val title: String, val received: Long, val t
  */
 class Engine private constructor(private val context: Context) {
   val store = Store(context)
-  var library = Library(folderFor(currentStorage()))
+  // An interrupted move (D119): its items are found in the folder it went to.
+  var library = Library(folderFor(currentStorage()), listOfNotNull(pendingStorage()?.let(::folderFor)))
     private set
+  /** Bytes moved and to move, while the downloads move to another storage (D119). */
+  @Volatile private var moving: Pair<Long, Long>? = null
   private val mutex = Mutex()
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   // Written by the sync and by `cancel`, on different threads: together, under `planLock`.
@@ -96,7 +100,13 @@ class Engine private constructor(private val context: Context) {
 
   // ---- Storage ----------------------------------------------------------------------------
 
-  private fun currentStorage() = context.getSharedPreferences("batvision.sync", Context.MODE_PRIVATE).getString("storageCurrent", "internal")!!
+  private fun prefs() = context.getSharedPreferences("batvision.sync", Context.MODE_PRIVATE)
+
+  /** Where the manifest is: the library is there until a move to the other storage is over. */
+  private fun currentStorage() = prefs().getString("storageCurrent", "internal")!!
+
+  /** Where a move under way, or interrupted, takes the downloads (D119). */
+  private fun pendingStorage() = prefs().getString("storageMoveTo", null)
 
   /** The SD card's app folder, when a removable card is mounted. */
   fun sdRoot(): File? = context.getExternalFilesDirs(null).drop(1).firstOrNull { dir ->
@@ -106,13 +116,31 @@ class Engine private constructor(private val context: Context) {
   private fun folderFor(storage: String): File =
     if (storage == "sd") File(sdRoot() ?: context.filesDir, "downloads") else File(context.filesDir, "downloads")
 
-  /** The server says where files go: move them when it changes (and the card is there). */
-  private fun followStorage(setting: String) {
+  /**
+   * The server says where files go: move them when it changes (and the card is there).
+   * Called within a sync, before its downloads: no transfer to stop first. Item by item,
+   * on an IO thread, resumed by the next sync when interrupted (D119).
+   */
+  private suspend fun followStorage(setting: String) {
     val target = if (setting == "sd" && sdRoot() == null) "internal" else setting
-    if (target == currentStorage() && library.folder == folderFor(target)) return
-    // Called within a sync, before its downloads: no transfer to stop first.
-    library.moveTo(folderFor(target))
-    context.getSharedPreferences("batvision.sync", Context.MODE_PRIVATE).edit().putString("storageCurrent", target).apply()
+    val to = folderFor(target)
+    if (target == currentStorage() && library.folder == to && pendingStorage() == null) return
+    // Written before the first file moves: a kill from here on finds the items in both folders.
+    prefs().edit().putString("storageMoveTo", target).commit()
+    library.elsewhere = (listOf(to) + library.elsewhere).distinct().filter { it.absoluteFile != library.folder.absoluteFile }
+    try {
+      withContext(Dispatchers.IO) {
+        val job = coroutineContext
+        library.moveTo(to, { job.ensureActive() }) { done, total ->
+          moving = done to total
+          emit(force = false)
+        }
+      }
+      prefs().edit().putString("storageCurrent", target).remove("storageMoveTo").commit()
+    } finally {
+      moving = null
+      emit()
+    }
   }
 
   // ---- Conditions -------------------------------------------------------------------------
@@ -568,6 +596,7 @@ class Engine private constructor(private val context: Context) {
       "lastError" to lastError,
       "storage" to currentStorage(),
       "sdAvailable" to (sdRoot() != null),
+      "moving" to moving?.let { (done, total) -> mapOf("doneBytes" to done, "totalBytes" to total) },
       "usedBytes" to records.values.sumOf { it.sizeBytes },
       "quotaBytes" to quota,
       "mobileBytesThisMonth" to store.mobileBytes(month()),

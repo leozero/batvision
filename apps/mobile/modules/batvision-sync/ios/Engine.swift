@@ -360,11 +360,16 @@ final class Engine: NSObject {
         }
         return
       }
-      if let wait = NetworkRules.check(profile: entry.profile, rules: rules, now: conditions, mobileBytesThisMonth: mobileUsed) {
+      // The whole file: what a resumed transfer still needs isn't known here (D120).
+      if let wait = NetworkRules.check(
+        profile: entry.profile, rules: rules, now: conditions, mobileBytesThisMonth: mobileUsed,
+        remainingBytes: entry.sizeBytes)
+      {
         waits[key] = wait
         continue
       }
-      start(entry, api: api, mobileAllowed: NetworkRules.mobileWait(profile: entry.profile, rules: rules, mobileBytesThisMonth: mobileUsed) == nil)
+      start(entry, api: api, mobileAllowed: NetworkRules.mobileWait(
+        profile: entry.profile, rules: rules, mobileBytesThisMonth: mobileUsed, remainingBytes: entry.sizeBytes) == nil)
       break
     }
     DispatchQueue.global().async { [weak self] in self?.emit() }
@@ -400,7 +405,8 @@ final class Engine: NSObject {
       task = downloads.downloadTask(withResumeData: data)
     } else {
       var request = api.request(url)
-      // Over cellular, iOS waits for Wi-Fi by itself when mobile data isn't allowed.
+      // Over cellular, iOS waits for Wi-Fi by itself when mobile data isn't allowed, also
+      // while the app is suspended and nothing here runs (D120).
       request.allowsExpensiveNetworkAccess = mobileAllowed
       request.allowsConstrainedNetworkAccess = mobileAllowed
       task = downloads.downloadTask(with: request)
@@ -740,6 +746,7 @@ final class Engine: NSObject {
       "lastError": nn(lastError),
       "storage": "internal",
       "sdAvailable": false,
+      "moving": NSNull(),
       "usedBytes": records.reduce(0) { $0 + $1.sizeBytes },
       "quotaBytes": nn(quota),
       "mobileBytesThisMonth": store.mobileBytes(month: month()),
@@ -805,7 +812,7 @@ extension Engine: URLSessionDownloadDelegate {
   ) {
     guard let key = downloadTask.taskDescription else { return }
     let conditions = conditions()
-    if conditions.metered { store.addMobileBytes(month: month(), bytes: bytesWritten) }
+    if conditions.metered { store.addMobileBytes(month: month(), bytes: bytesWritten, task: downloadTask.taskIdentifier) }
     let check = locked { () -> Bool in
       current = Current(
         key: key, title: current?.title ?? library.get(key)?.meta.title ?? key, received: totalBytesWritten,
@@ -824,7 +831,8 @@ extension Engine: URLSessionDownloadDelegate {
       here.connected = true
       if let entry = entryFor(key),
         let wait = NetworkRules.check(
-          profile: entry.profile, rules: rules(), now: here, mobileBytesThisMonth: store.mobileBytes(month: month()))
+          profile: entry.profile, rules: rules(), now: here, mobileBytesThisMonth: store.mobileBytes(month: month()),
+          remainingBytes: totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite - totalBytesWritten : nil)
       {
         locked { waits[key] = wait }
         return pauseTransfer(downloadTask)
@@ -844,6 +852,21 @@ extension Engine: URLSessionDownloadDelegate {
       try FileManager.default.moveItem(at: location, to: part)
     } catch {
       log.error("can't keep \(key, privacy: .public): \(error.localizedDescription, privacy: .public)")
+    }
+  }
+
+  /// Delivered as each transfer ends, before `didCompleteWithError`, also after a
+  /// relaunch. The bytes that came while the app was suspended never reached
+  /// `didWriteData`: counted here, against the monthly cap (D120).
+  func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+    let cellular = metrics.transactionMetrics
+      .filter { $0.isCellular || $0.isExpensive }
+      .reduce(Int64(0)) { $0 + $1.countOfResponseBodyBytesReceived }
+    let counted = store.takeMobileCounted(task: task.taskIdentifier)
+    let missing = NetworkRules.uncountedMobileBytes(cellular: cellular, counted: counted)
+    if missing > 0 {
+      store.addMobileBytes(month: month(), bytes: missing)
+      log.info("\(missing, privacy: .public) mobile bytes counted at the end of a transfer")
     }
   }
 

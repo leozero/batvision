@@ -359,6 +359,7 @@ export const en: Shape<typeof fr> = {
     storagePhone: "Phone",
     storageSd: "SD card",
     sdMissing: "No SD card found: files stay on the phone.",
+    storageMoving: "Moving the downloads: {{done}} of {{total}}…",
     storageHint: {
       internal: "In the phone's memory, reserved for the app.",
       sd: "On the SD card. Files already downloaded are moved there.",
@@ -430,6 +431,7 @@ export const en: Shape<typeof fr> = {
     folder: "Folder",
     chooseFolder: "Change…",
     openFolder: "Open folder",
+    moving: "Moving to {{folder}}: {{done}} of {{total}}…",
     folderMissing:
       "The downloads folder can't be found ({{folder}}): is its disk plugged in? Syncing waits for it, or for another folder.",
     used: "{{used}} used of {{quota}}",

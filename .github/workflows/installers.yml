@@ -45,6 +45,26 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @batvision/web build
       - run: pnpm --filter @batvision/desktop dist
+      # Electron fuses and ASAR integrity (D121) can keep a packaged app from starting at
+      # all: it must still run 20 s after launch. On Linux this is the AppImage itself, on
+      # an Ubuntu 24.04 runner that restricts user namespaces (as a desktop install does).
+      - name: Install a virtual display and FUSE
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb fuse3
+      - name: The packaged app starts
+        shell: bash
+        working-directory: apps/desktop/release
+        run: |
+          case "$RUNNER_OS" in
+            macOS) app=(mac-arm64/BatVision.app/Contents/MacOS/BatVision) ;;
+            Windows) app=(win-unpacked/BatVision.exe) ;;
+            Linux) app=(xvfb-run -a ./batvision-*.AppImage) ;;
+          esac
+          "${app[@]}" --hidden &
+          pid=$!
+          sleep 20
+          kill -0 "$pid" || { echo "the packaged app exited at start"; exit 1; }
+          kill "$pid" || true
       - uses: actions/upload-artifact@v7
         with:
           name: batvision-desktop-${{ matrix.name }}
