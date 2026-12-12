@@ -58,6 +58,20 @@ pnpm --filter @batvision/desktop start
 
 On first launch it asks for the server address (`http://127.0.0.1:8420` for a local server). Downloads go to `Videos/BatVision` by default. Installers for macOS, Windows and Linux (unsigned for now) are on the [releases page](https://github.com/leozero/batvision/releases), or built locally with `pnpm --filter @batvision/desktop dist`. To publish a release, set the version in `apps/desktop/package.json`, `apps/mobile/package.json`, `apps/mobile/app.json` and `server/Cargo.toml`, and push a matching `v*` tag: installed apps pick it up (Windows and Linux update themselves, macOS shows a download banner).
 
+On Ubuntu 24.04 and later, unprivileged user namespaces are restricted: the AppImage then starts without Chromium's sandbox (it adds `--no-sandbox` itself). To keep the sandbox, allow them for BatVision with an AppArmor profile, adjusting the path to where the AppImage is (D121):
+
+```bash
+sudo tee /etc/apparmor.d/batvision <<'PROFILE'
+abi <abi/4.0>,
+include <tunables/global>
+profile batvision /home/*/Applications/batvision-*.AppImage flags=(unconfined) {
+  userns,
+  include if exists <local/batvision>
+}
+PROFILE
+sudo apparmor_parser -r /etc/apparmor.d/batvision
+```
+
 ### Android app
 
 Needs the Android SDK and JDK 17 or later (Android Studio's own is fine: `export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`). The `android/` folder is generated, never edited by hand:

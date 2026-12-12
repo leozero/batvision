@@ -147,9 +147,8 @@ app.whenReady().then(() => {
       properties: ["openDirectory", "createDirectory"],
     });
     const folder = result.filePaths[0];
-    // The same folder again, while it's missing: start over there (D113).
-    if (!result.canceled && folder && (folder !== engine.library.folder || engine.folderMissing))
-      await engine.setFolder(folder);
+    // The move goes on in the background; the downloads state shows it (D119).
+    if (!result.canceled && folder) void engine.setFolder(folder);
     return settings();
   });
   ipcMain.handle("bv:openFolder", () => shell.openPath(engine.library.folder));

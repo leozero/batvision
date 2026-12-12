@@ -40,23 +40,43 @@ enum NetworkRules {
   /// Lighter profiles may use mobile data in `light` mode; `max` waits for Wi-Fi.
   private static let lightProfiles: Set<String> = ["mobile", "saver"]
 
-  static func check(profile: String, rules: Rules, now: Conditions, mobileBytesThisMonth: Int64) -> Wait? {
+  /// `remainingBytes`: what's left of the file to transfer, when known.
+  static func check(
+    profile: String, rules: Rules, now: Conditions, mobileBytesThisMonth: Int64, remainingBytes: Int64? = nil
+  ) -> Wait? {
     if !now.connected { return .offline }
     if rules.chargingOnly && !now.charging { return .charging }
     if !now.metered { return nil }
-    return mobileWait(profile: profile, rules: rules, mobileBytesThisMonth: mobileBytesThisMonth)
+    return mobileWait(
+      profile: profile, rules: rules, mobileBytesThisMonth: mobileBytesThisMonth, remainingBytes: remainingBytes)
   }
 
   /// Whether this download may go on over mobile data; iOS then pauses it by itself on
-  /// cellular when it may not (`allowsExpensiveNetworkAccess`).
-  static func mobileWait(profile: String, rules: Rules, mobileBytesThisMonth: Int64) -> Wait? {
+  /// cellular when it may not (`allowsExpensiveNetworkAccess`), the app suspended or not.
+  /// Under a monthly cap, only a file whose rest fits in what's left of the cap may (D120):
+  /// iOS goes on with the transfer while the app is suspended, and nothing here could stop
+  /// it at the cap. A size not known is taken to fit. iOS only: Android's engine runs
+  /// whenever its transfers do (NetworkRulesTest.kt has no such case).
+  static func mobileWait(
+    profile: String, rules: Rules, mobileBytesThisMonth: Int64, remainingBytes: Int64? = nil
+  ) -> Wait? {
     switch rules.mobileData {
     case .off: return .wifi
     case .light where !lightProfiles.contains(profile): return .wifi
     default:
-      if let cap = rules.capBytes, mobileBytesThisMonth >= cap { return .mobileCap }
+      if let cap = rules.capBytes {
+        if mobileBytesThisMonth >= cap { return .mobileCap }
+        if let remaining = remainingBytes, mobileBytesThisMonth + remaining > cap { return .mobileCap }
+      }
       return nil
     }
+  }
+
+  /// Mobile bytes of a finished transfer not counted yet (D120): those that came while
+  /// the app was suspended never reached it. `cellular`: what iOS's metrics say went over
+  /// cellular or another expensive network; `counted`: what was counted as it came.
+  static func uncountedMobileBytes(cellular: Int64, counted: Int64) -> Int64 {
+    max(0, cellular - counted)
   }
 
   /// The calendar month mobile data is counted in, e.g. `2026-11`.

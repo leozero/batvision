@@ -49,6 +49,7 @@ function setup(
     pending = [record(7)],
     progress,
     knownFolder = false,
+    move,
   }: {
     user?: number;
     before?: (folder: string) => void;
@@ -58,6 +59,8 @@ function setup(
     progress?: (batch: PendingProgress[]) => void;
     /** A manifest was seen in the folder before (D113). */
     knownFolder?: boolean;
+    /** A move interrupted before the start (D119). */
+    move?: (folder: string) => { to: string; others: string[] };
   } = {},
 ) {
   folder = mkdtempSync(join(tmpdir(), "bv-engine-"));
@@ -69,6 +72,7 @@ function setup(
     paused: false,
     av1: null,
     libraryFolder: knownFolder ? folder : null,
+    move: move?.(folder) ?? null,
     pendingProgress: pending,
     addProgress(p: PendingProgress) {
       cfg.pendingProgress = [...cfg.pendingProgress, p];
@@ -310,6 +314,51 @@ describe("a downloads folder on a disk that isn't there (D113)", () => {
     expect(engine.state().folderMissing).toBe(false);
     expect(calls.file).toBe(1);
     expect(existsSync(join(folder, "movie-1", VIDEO))).toBe(true);
+  });
+});
+
+describe("moving the downloads (D119)", () => {
+  const ok = () => new Response(new Uint8Array(8), { status: 200 });
+
+  it("moves them, then syncs in the new folder", async () => {
+    const calls = setup(ok, { before: owned() });
+    const target = `${folder}-moved`;
+    try {
+      await engine.setFolder(target);
+      expect(engine.library.folder).toBe(target);
+      expect(engine.state().moving).toBeNull();
+      expect(existsSync(join(target, "movie-1", VIDEO))).toBe(true);
+      expect(existsSync(join(folder, "batvision.json"))).toBe(false);
+      await settle();
+      expect(calls).toMatchObject({ plan: 1, file: 0 });
+      expect(engine.state().items[0]).toMatchObject({ key: "movie-1", status: "done" });
+    } finally {
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
+
+  it("goes on with an interrupted move at start, and syncs only after", async () => {
+    const calls = setup(ok, {
+      before: (dir) => {
+        owned()(dir);
+        // movie-1 already went before the app quit.
+        mkdirSync(join(`${dir}-moved`, "movie-1"), { recursive: true });
+        writeFileSync(join(`${dir}-moved`, "movie-1", VIDEO), new Uint8Array(8));
+        rmSync(join(dir, "movie-1"), { recursive: true });
+      },
+      move: (dir) => ({ to: `${dir}-moved`, others: [] }),
+    });
+    try {
+      expect(engine.state().items.map((i) => i.key)).toEqual(["movie-1"]);
+      engine.start();
+      await settle();
+      expect(engine.library.folder).toBe(`${folder}-moved`);
+      expect((config as unknown as { move: unknown }).move).toBeNull();
+      expect(calls).toMatchObject({ plan: 1, file: 0 });
+      expect(engine.state().items[0]).toMatchObject({ key: "movie-1", status: "done" });
+    } finally {
+      rmSync(`${folder}-moved`, { recursive: true, force: true });
+    }
   });
 });
 

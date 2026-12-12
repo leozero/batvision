@@ -1,6 +1,9 @@
 package fr.batvision.sync
 
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -8,6 +11,8 @@ const val VIDEO = "video.mp4"
 const val PARTIAL = "video.mp4.part"
 private const val MANIFEST = "batvision.json"
 private val KEY = Regex("^(movie|episode)-\\d+$")
+/** An item being copied into the new folder: renamed to its key once whole (D119). */
+private const val MOVING_SUFFIX = ".moving"
 
 data class StoredSubtitle(val file: String, val language: String?, val kind: String)
 
@@ -48,10 +53,15 @@ data class StoredItem(
 )
 
 /** What's downloaded, in `<folder>/batvision.json`, one sub-folder per item (as on desktop). */
-class Library(folder: File) {
-  var folder: File = folder
+class Library(folder: File, elsewhere: List<File> = emptyList()) {
+  @Volatile var folder: File = folder
     private set
+  /** Other folders that may hold some of the items: an interrupted move (D119) left them
+   * there, and they're found there until the move is over. */
+  @Volatile var elsewhere: List<File> = elsewhere
   private val items = LinkedHashMap<String, StoredItem>()
+  /** The items came from a manifest (here, or where a move left it). */
+  private var known = false
 
   init {
     load()
@@ -60,8 +70,11 @@ class Library(folder: File) {
   @Synchronized
   private fun load() {
     items.clear()
-    val file = File(folder, MANIFEST)
-    if (file.exists()) {
+    // The manifest goes last in a move, but an interrupted one may have left it in the
+    // new folder only (D119).
+    val file = (listOf(folder) + elsewhere).map { File(it, MANIFEST) }.firstOrNull { it.exists() }
+    known = file != null
+    if (file != null) {
       runCatching {
         val array = JSONObject(file.readText()).getJSONArray("items")
         for (i in 0 until array.length()) {
@@ -92,10 +105,14 @@ class Library(folder: File) {
     save()
   }
 
-  /** Folder of an item; keys come from the server, so they're checked. */
+  /** Folder of an item; keys come from the server, so they're checked. While a move is
+   * under way the item is wherever it is now: the old folder, or the new one (D119). */
   fun dir(key: String): File {
     require(KEY.matches(key)) { "bad item key: $key" }
-    return File(folder, key)
+    val home = File(folder, key)
+    val others = elsewhere
+    if (others.isEmpty() || home.exists()) return home
+    return others.map { File(it, key) }.firstOrNull { it.exists() } ?: home
   }
 
   fun ensureDir(key: String) = dir(key).also { it.mkdirs() }
@@ -116,21 +133,43 @@ class Library(folder: File) {
 
   fun usedBytes() = records().values.sumOf { it.sizeBytes }
 
-  /** Moves every item and the manifest to another folder (phone ↔ SD card). */
-  @Synchronized
-  fun moveTo(target: File) {
-    if (target.absoluteFile == folder.absoluteFile) return
+  /**
+   * Moves every item, then the manifest, to `target` (phone ↔ SD card, D119). Each item is
+   * renamed when the volume is the same, otherwise copied to `<key>.moving` and renamed once
+   * whole, then deleted where it was: stopped at any point (killed, card full), every item
+   * is whole in one of the folders and the move starts again from there. The library lock
+   * is only held at the end: the player and the interface go on meanwhile.
+   * `ensureActive` throws to stop the move (the sync worker was stopped).
+   */
+  fun moveTo(target: File, ensureActive: () -> Unit = {}, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
     target.mkdirs()
-    folder.listFiles()?.filter { KEY.matches(it.name) || it.name == MANIFEST }?.forEach { from ->
-      val to = File(target, from.name)
-      if (!from.renameTo(to)) {
-        // Another volume: copy, then delete.
-        from.copyRecursively(to, overwrite = true)
-        from.deleteRecursively()
+    val sources = (listOf(folder) + elsewhere).filter { it.absoluteFile != target.absoluteFile }.distinct()
+    val moves = sources.flatMap { source ->
+      source.listFiles()?.filter { it.isDirectory && KEY.matches(it.name) }.orEmpty()
+    }.map { it to treeBytes(it) }
+    val total = moves.sumOf { it.second }
+    var done = 0L
+    onProgress(done, total)
+    val moved = mutableSetOf<String>()
+    for ((from, bytes) in moves) {
+      ensureActive()
+      val start = done
+      // The same item in two folders (stopped between its copy and its deletion): one is enough.
+      if (from.name in moved) from.deleteRecursively()
+      else if (from.exists()) {
+        moveDir(from, File(target, from.name), { n -> onProgress(start + n, total) }, ensureActive)
+        moved += from.name
       }
+      done = start + bytes
+      onProgress(done, total)
     }
-    folder = target
-    load()
+    synchronized(this) {
+      folder = target
+      elsewhere = emptyList()
+      // No manifest anywhere (nothing synced yet): whatever the new folder holds is the library.
+      if (known) save() else load()
+    }
+    for (source in sources) File(source, MANIFEST).delete()
   }
 
   companion object {
@@ -196,4 +235,50 @@ class Library(folder: File) {
       )
     }
   }
+}
+
+/** Total size of the files under `file`. */
+private fun treeBytes(file: File): Long =
+  if (file.isDirectory) file.listFiles().orEmpty().sumOf(::treeBytes) else file.length()
+
+/** Copies a folder's files, each synced to the disk, reporting the bytes written so far. */
+private fun copyTree(from: File, to: File, written: LongArray, onBytes: (Long) -> Unit, ensureActive: () -> Unit) {
+  if (!to.mkdirs() && !to.isDirectory) throw IOException("can't create $to")
+  for (file in from.listFiles().orEmpty()) {
+    val dst = File(to, file.name)
+    if (file.isDirectory) {
+      copyTree(file, dst, written, onBytes, ensureActive)
+      continue
+    }
+    FileInputStream(file).use { input ->
+      FileOutputStream(dst).use { output ->
+        val buffer = ByteArray(256 * 1024)
+        while (true) {
+          val n = input.read(buffer)
+          if (n < 0) break
+          output.write(buffer, 0, n)
+          written[0] += n
+          onBytes(written[0])
+          ensureActive()
+        }
+        // On the card before the folder gets its final name.
+        output.fd.sync()
+      }
+    }
+  }
+}
+
+/**
+ * Moves one item folder to `to`, which ends up whole or not at all. `copy`: skip the rename
+ * (tests: two folders of one temporary disk stand for two volumes).
+ */
+internal fun moveDir(from: File, to: File, onBytes: (Long) -> Unit, ensureActive: () -> Unit = {}, copy: Boolean = false) {
+  // Left by an earlier try: the item is still whole where it comes from.
+  val part = File(to.parentFile, to.name + MOVING_SUFFIX)
+  part.deleteRecursively()
+  to.deleteRecursively()
+  if (!copy && from.renameTo(to)) return
+  copyTree(from, part, LongArray(1), onBytes, ensureActive)
+  if (!part.renameTo(to)) throw IOException("can't rename $part")
+  from.deleteRecursively()
 }
