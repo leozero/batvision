@@ -74,6 +74,18 @@ describe("autoStep", () => {
     expect(autoStep(input({ ...ready, current: "sos", estimateKbps: 90_000 }))).toBe("max");
   });
 
+  it("waits twice as long after each step up that failed", () => {
+    const ready = {
+      current: "low" as const,
+      estimateKbps: 14_000,
+      stableSince: NOW - 130_000,
+    };
+    expect(autoStep(input({ ...ready, lastUpAt: NOW - 400_000, failedUps: 1 }))).toBeNull();
+    expect(autoStep(input({ ...ready, lastUpAt: NOW - 700_000, failedUps: 1 }))).toBe("medium");
+    // Never more than half an hour.
+    expect(autoStep(input({ ...ready, lastUpAt: NOW - 1_900_000, failedUps: 9 }))).toBe("medium");
+  });
+
   it("treats a level equal to the one above as that one", () => {
     const light: QualityOption[] = [
       { quality: "max", height: 720, bitrate_kbps: 1_800, original: true },

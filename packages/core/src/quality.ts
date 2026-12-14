@@ -29,6 +29,10 @@ export const UP_FACTOR = 2;
 export const STABLE_BEFORE_UP_MS = 120_000;
 /** At most one attempt to go up in this time. */
 export const UP_EVERY_MS = 300_000;
+/** Going down this soon after going up: the step up failed. */
+export const UP_PROBATION_MS = 120_000;
+/** The wait before the next attempt doubles with each failed one, up to this. */
+export const MAX_UP_WAIT_MS = 1_800_000;
 /** Two stalls within this window mean the network can't keep up. */
 export const STALL_WINDOW_MS = 60_000;
 /** A single stall this long is enough. */
@@ -69,7 +73,12 @@ export type AutoInput = {
   /** Start of this stream or of the last stall. */
   stableSince: number;
   lastUpAt: number;
+  /** Steps up that failed in a row (see `UP_PROBATION_MS`): each one doubles the wait. */
+  failedUps?: number;
 };
+
+/** The wait between two attempts to go up, after `failedUps` failed ones. */
+export const upWaitMs = (failedUps = 0) => Math.min(UP_EVERY_MS * 2 ** failedUps, MAX_UP_WAIT_MS);
 
 /** The level Auto should switch to, or `null` to stay. Goes down fast, up slowly. */
 export function autoStep(input: AutoInput): Quality | null {
@@ -109,7 +118,7 @@ export function autoStep(input: AutoInput): Quality | null {
     input.stallingSince === null &&
     input.loadingSince === null &&
     now - input.stableSince >= STABLE_BEFORE_UP_MS &&
-    now - input.lastUpAt >= UP_EVERY_MS
+    now - input.lastUpAt >= upWaitMs(input.failedUps)
   ) {
     const best = steps
       .slice(0, index)

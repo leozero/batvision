@@ -70,6 +70,7 @@ import {
   readQualityMode,
   saveAutoLevel,
   saveQualityMode,
+  UP_PROBATION_MS,
 } from "./quality";
 
 type Info = Schemas["PlaybackInfo"];
@@ -489,6 +490,7 @@ export function PlayerPage() {
     stallingSince: null as number | null,
     stableSince: Date.now(),
     lastUpAt: 0,
+    failedUps: 0,
     lastSeekAt: 0,
     loadedAt: Date.now(),
     samples: 0,
@@ -546,10 +548,13 @@ export function PlayerPage() {
         now,
         stableSince: auto.stableSince,
         lastUpAt: auto.lastUpAt,
+        failedUps: auto.failedUps,
       });
       if (!next || next === current.quality) return;
       auto.switching = true;
       if (LEVELS.indexOf(next) < LEVELS.indexOf(current.quality)) auto.lastUpAt = now;
+      // Down soon after going up: that step failed, the next attempt waits longer.
+      else if (auto.lastUpAt && now - auto.lastUpAt < UP_PROBATION_MS) auto.failedUps += 1;
       saveAutoLevel(next);
       void start({
         startMs: timeRef.current,

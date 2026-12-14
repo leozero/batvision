@@ -58,6 +58,7 @@ import {
   readQualityMode,
   saveAutoLevel,
   saveQualityMode,
+  UP_PROBATION_MS,
 } from "../../../lib/quality";
 import { episodeQuery, meQuery, movieQuery, preferencesQuery } from "../../../lib/queries";
 import { nextScrubMs, REPEAT_WINDOW_MS, remoteAction, scrubStepMs } from "../../../lib/remote";
@@ -73,6 +74,10 @@ type LocalAudio = { index: number; language: string | null; title: string | null
 
 const PROGRESS_EVERY_MS = 10_000;
 const AUTO_EVERY_MS = 2_000;
+/** Buffering this soon after a seek is the seek's, not a stall (as on the web). */
+const SEEK_GRACE_MS = 3_000;
+/** Throughput measures of a stream needed before trusting the estimate (as on the web). */
+const MIN_SAMPLES = 3;
 /** Watched from 90 % (D36). */
 const isPlayed = (positionMs: number, durationMs: number | null | undefined) =>
   Boolean(durationMs && positionMs >= durationMs * 0.9);
@@ -182,15 +187,27 @@ export default function Player() {
   const infoRef = useRef<Info | null>(null);
   infoRef.current = info;
 
-  // Auto quality inputs (D60).
+  // Auto quality inputs (D60), of the stream playing: reset when a new one loads. A new
+  // stream's first buffering is not a stall: counted as one, it brought every step up
+  // straight back down, and Auto went up and down again every five minutes, each time
+  // jumping in the video.
   const auto = useRef({
     estimate: null as number | null,
+    samples: 0,
+    /** The stream has played: buffering from now on is a stall. */
+    started: false,
     stalls: [] as number[],
     stallingSince: null as number | null,
     loadingSince: Date.now() as number | null,
     stableSince: Date.now(),
     lastUpAt: 0,
+    lastSeekAt: 0,
+    failedUps: 0,
+    /** A new stream was asked for and hasn't loaded yet. */
+    switching: false,
   });
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
 
   // Landscape, full screen. Not on iPad: iPadOS leaves rotation to the user, and a lock
   // it doesn't apply leaves the screen upright with its touches turned. A TV is both already.
@@ -288,6 +305,7 @@ export default function Player() {
             : t("player.error"),
         );
         setLoading(false);
+        auto.current.switching = false;
       }
     },
     [kind, id, local, offline, mode, t],
@@ -347,25 +365,31 @@ export default function Player() {
     if (mode !== "auto" || !info || local) return;
     const timer = setInterval(() => {
       const a = auto.current;
+      if (a.switching) return;
+      // Paused, nothing is needed from the network.
+      if (a.started && pausedRef.current && a.stallingSince === null) return;
+      const now = Date.now();
       const input: AutoInput = {
         current: info.quality,
         options: info.qualities,
-        estimateKbps: a.estimate,
+        estimateKbps: a.samples >= MIN_SAMPLES ? a.estimate : null,
         stalls: a.stalls,
         stallingSince: a.stallingSince,
         loadingSince: a.loadingSince,
-        now: Date.now(),
+        now,
         stableSince: a.stableSince,
         lastUpAt: a.lastUpAt,
+        failedUps: a.failedUps,
       };
       const next = autoStep(input);
       if (!next || next === info.quality) return;
       const up =
         info.qualities.findIndex((q) => q.quality === next) <
         info.qualities.findIndex((q) => q.quality === info.quality);
-      if (up) a.lastUpAt = Date.now();
-      a.stalls = [];
-      a.stableSince = Date.now();
+      if (up) a.lastUpAt = now;
+      // Down soon after going up: that step failed, the next attempt waits longer.
+      else if (a.lastUpAt && now - a.lastUpAt < UP_PROBATION_MS) a.failedUps += 1;
+      a.switching = true;
       void saveAutoLevel(next);
       void start({ startMs: positionRef.current, quality: next });
     }, AUTO_EVERY_MS);
@@ -399,6 +423,7 @@ export default function Player() {
     const streamSeconds = (target - offset) / 1000;
     // Taps add up: the next +10 s starts from here, not from the last progress event.
     positionRef.current = target;
+    auto.current.lastSeekAt = Date.now();
     setTime(streamSeconds);
     // Inside what's produced: seek; outside an HLS session: start a new one there.
     if (!info?.hls || (streamSeconds >= 0 && streamSeconds <= seekable))
@@ -652,15 +677,26 @@ export default function Player() {
             loadedSource.current = source;
             lastProgress.current = -1;
             setLoading(false);
-            auto.current.loadingSince = null;
-            auto.current.stableSince = Date.now();
+            Object.assign(auto.current, {
+              estimate: null,
+              samples: 0,
+              started: false,
+              stalls: [],
+              stallingSince: null,
+              loadingSince: null,
+              stableSince: Date.now(),
+              switching: false,
+            });
           }}
           onProgress={(p) => {
             if (loadedSource.current !== source) return;
             // The picture moves: the wait is over, whatever the buffering events said
             // (Android TV may not send the end of one).
             if (p.currentTime !== lastProgress.current) {
-              if (lastProgress.current >= 0) setLoading(false);
+              if (lastProgress.current >= 0) {
+                setLoading(false);
+                auto.current.started = true;
+              }
               lastProgress.current = p.currentTime;
             }
             setTime(p.currentTime);
@@ -669,20 +705,29 @@ export default function Player() {
           }}
           onBuffer={({ isBuffering }) => {
             const a = auto.current;
+            const now = Date.now();
             if (isBuffering) {
-              a.stallingSince = Date.now();
-              a.stalls.push(Date.now());
-            } else {
+              // Only once the stream played, and not right after a seek.
+              if (a.started && a.stallingSince === null && now - a.lastSeekAt >= SEEK_GRACE_MS) {
+                a.stallingSince = now;
+                a.stalls.push(now);
+              }
+            } else if (a.stallingSince !== null) {
               a.stallingSince = null;
-              a.stableSince = Date.now();
+              a.stableSince = now;
             }
             setLoading(isBuffering);
           }}
           onPlaybackStateChanged={({ isPlaying }) => {
-            if (isPlaying && loadedSource.current === source) setLoading(false);
+            if (isPlaying && loadedSource.current === source) {
+              setLoading(false);
+              auto.current.started = true;
+            }
           }}
           onBandwidthUpdate={(b) => {
+            if (loadedSource.current !== source) return;
             auto.current.estimate = b.bitrate / 1000;
+            auto.current.samples += 1;
           }}
           onEnd={() => {
             setEnded(true);
