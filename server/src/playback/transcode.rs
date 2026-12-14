@@ -107,7 +107,9 @@ fn parse_keyframe(out: &str, start_ms: i64) -> Option<i64> {
         return None;
     }
     let pts: f64 = field("pts_time")?.parse().ok()?;
-    let origin: f64 = field("start_time").and_then(|s| s.parse().ok()).unwrap_or(0.0);
+    let origin: f64 = field("start_time")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.0);
     let ms = ((pts - origin) * 1000.0).ceil() as i64;
     (0..=start_ms).contains(&ms).then_some(ms)
 }
