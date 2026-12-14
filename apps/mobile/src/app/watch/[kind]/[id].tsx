@@ -23,8 +23,9 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  ActivityIndicator,
+  Animated,
   BackHandler,
+  Easing,
   Modal,
   Platform,
   ScrollView,
@@ -35,6 +36,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Circle } from "react-native-svg";
 import Video, { SelectedTrackType, type VideoRef } from "react-native-video";
 import { Pressable } from "../../../components/Pressable";
 import { COLORS } from "../../../components/ui";
@@ -231,6 +233,18 @@ export default function Player() {
         if (!local) setError(t("player.error"));
         return;
       }
+      // A restart (a seek past what's produced, another quality, a retry) keeps the tracks
+      // playing. Left out, the server picks them again by language: another track of the
+      // same language, or the default one for a track without a language. Another version
+      // has other tracks: picked again from the preferences.
+      const playing = opts.version === undefined ? infoRef.current : null;
+      const audio = opts.audio ?? playing?.audio_index ?? undefined;
+      const subtitle =
+        opts.subtitle !== undefined
+          ? (opts.subtitle ?? "off")
+          : playing
+            ? (playing.subtitle ?? "off")
+            : undefined;
       try {
         // The first start runs before the saved mode is in the state: read it here.
         const chosen = modeLoaded.current ? mode : await readQualityMode();
@@ -242,8 +256,8 @@ export default function Player() {
               id,
               capabilities: BatvisionSync.capabilities(),
               start_ms: opts.startMs !== undefined ? Math.round(opts.startMs) : undefined,
-              audio_index: opts.audio ?? undefined,
-              subtitle: opts.subtitle === undefined ? undefined : (opts.subtitle ?? "off"),
+              audio_index: audio,
+              subtitle,
               remember: opts.remember ?? false,
               quality,
               // The version playing stays (a seek, a track): the server only remembers changes.
@@ -535,6 +549,13 @@ export default function Player() {
           : null,
     [local, info],
   );
+  // The source the player has loaded. Until a new one loads (another track, a seek past
+  // what's produced), the old one's progress is another stream's: its time is not ours.
+  const loadedSource = useRef<typeof source>(null);
+  const lastProgress = useRef(-1);
+  useEffect(() => {
+    if (source) setLoading(true);
+  }, [source]);
 
   const title = local
     ? [local.meta.title, local.meta.episodeTitle].filter(Boolean).join(" · ")
@@ -628,11 +649,20 @@ export default function Player() {
               const preferred = tracks.find((a) => sameLanguage(a.language, local.audioLanguage));
               setLocalAudioIndex((chosen) => chosen ?? preferred?.index ?? null);
             }
+            loadedSource.current = source;
+            lastProgress.current = -1;
             setLoading(false);
             auto.current.loadingSince = null;
             auto.current.stableSince = Date.now();
           }}
           onProgress={(p) => {
+            if (loadedSource.current !== source) return;
+            // The picture moves: the wait is over, whatever the buffering events said
+            // (Android TV may not send the end of one).
+            if (p.currentTime !== lastProgress.current) {
+              if (lastProgress.current >= 0) setLoading(false);
+              lastProgress.current = p.currentTime;
+            }
             setTime(p.currentTime);
             setSeekable(p.seekableDuration);
             positionRef.current = offset + p.currentTime * 1000;
@@ -647,6 +677,9 @@ export default function Player() {
               a.stableSince = Date.now();
             }
             setLoading(isBuffering);
+          }}
+          onPlaybackStateChanged={({ isPlaying }) => {
+            if (isPlaying && loadedSource.current === source) setLoading(false);
           }}
           onBandwidthUpdate={(b) => {
             auto.current.estimate = b.bitrate / 1000;
@@ -710,13 +743,16 @@ export default function Player() {
         </View>
       ) : null}
 
-      {loading && !error ? (
+      {/* With the controls, the wait turns around the play button instead. */}
+      {loading && !error && !controls ? (
         <View
           testID="player-loading"
           pointerEvents="none"
           className="absolute inset-0 items-center justify-center"
         >
-          <ActivityIndicator size="large" color={COLORS.accent} />
+          <View style={{ width: ui(52), height: ui(52) }}>
+            <Buffering track />
+          </View>
         </View>
       ) : null}
 
@@ -805,6 +841,15 @@ export default function Player() {
               ) : (
                 <Pause color={COLORS.fg} size={ui(30)} fill={COLORS.fg} />
               )}
+              {loading && !error ? (
+                <View
+                  testID="player-loading"
+                  pointerEvents="none"
+                  style={{ position: "absolute", inset: 3 }}
+                >
+                  <Buffering />
+                </View>
+              ) : null}
             </Pressable>
             <Pressable
               testID="forward-10"
@@ -1143,6 +1188,74 @@ export default function Player() {
         </Pressable>
       </Modal>
     </View>
+  );
+}
+
+/**
+ * The wait: an arc turning, filling its parent. Only shown past a short wait, so a brief
+ * stall shows nothing; gone at once when the picture moves again.
+ */
+function Buffering({ track = false }: { track?: boolean }) {
+  const turn = useRef(new Animated.Value(0)).current;
+  const shown = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const spin = Animated.loop(
+      Animated.timing(turn, {
+        toValue: 1,
+        duration: 1000,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    const fade = Animated.timing(shown, {
+      toValue: 1,
+      duration: 180,
+      delay: 350,
+      useNativeDriver: true,
+    });
+    spin.start();
+    fade.start();
+    return () => {
+      spin.stop();
+      fade.stop();
+    };
+  }, [turn, shown]);
+  // In a 100 × 100 box: a quarter of the circle, rounded ends.
+  const r = 46;
+  const around = 2 * Math.PI * r;
+  return (
+    <Animated.View
+      style={{
+        flex: 1,
+        opacity: shown,
+        transform: [
+          { rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) },
+        ],
+      }}
+    >
+      <Svg width="100%" height="100%" viewBox="0 0 100 100">
+        {track ? (
+          <Circle
+            cx={50}
+            cy={50}
+            r={r}
+            stroke="rgba(255,255,255,0.18)"
+            strokeWidth={6}
+            fill="none"
+          />
+        ) : null}
+        <Circle
+          cx={50}
+          cy={50}
+          r={r}
+          stroke={COLORS.fg}
+          strokeWidth={6}
+          strokeLinecap="round"
+          strokeDasharray={`${around * 0.26} ${around}`}
+          fill="none"
+        />
+      </Svg>
+    </Animated.View>
   );
 }
 

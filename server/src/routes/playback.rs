@@ -382,6 +382,21 @@ pub async fn start(
     .await?
     .unwrap_or(0);
     let start_ms = req.start_ms.unwrap_or(resume).max(0);
+    // A copied video starts on a keyframe, and its sound with it (see `keyframe_start`).
+    let start_ms = if matches!(plan.method, Method::Remux | Method::TranscodeAudio)
+        && start_ms > 0
+        && info.video.is_some()
+    {
+        playback::transcode::keyframe_start(
+            &state.config.ffprobe,
+            &state.config.media_dir.join(&file.path),
+            start_ms,
+        )
+        .await
+        .unwrap_or(start_ms)
+    } else {
+        start_ms
+    };
     let expires = now() + URL_LIFETIME_SECS;
 
     let (mut url, hls, session_id) = if plan.method == Method::Direct {
