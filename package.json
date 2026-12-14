@@ -19,6 +19,6 @@
     "demo": "node scripts/demo.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.6"
+    "@biomejs/biome": "^2.6.10"
   }
 }
