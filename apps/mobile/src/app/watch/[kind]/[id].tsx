@@ -23,8 +23,9 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  ActivityIndicator,
+  Animated,
   BackHandler,
+  Easing,
   Modal,
   Platform,
   ScrollView,
@@ -35,6 +36,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Circle } from "react-native-svg";
 import Video, { SelectedTrackType, type VideoRef } from "react-native-video";
 import { Pressable } from "../../../components/Pressable";
 import { COLORS } from "../../../components/ui";
@@ -56,6 +58,7 @@ import {
   readQualityMode,
   saveAutoLevel,
   saveQualityMode,
+  UP_PROBATION_MS,
 } from "../../../lib/quality";
 import { episodeQuery, meQuery, movieQuery, preferencesQuery } from "../../../lib/queries";
 import { nextScrubMs, REPEAT_WINDOW_MS, remoteAction, scrubStepMs } from "../../../lib/remote";
@@ -71,6 +74,10 @@ type LocalAudio = { index: number; language: string | null; title: string | null
 
 const PROGRESS_EVERY_MS = 10_000;
 const AUTO_EVERY_MS = 2_000;
+/** Buffering this soon after a seek is the seek's, not a stall (as on the web). */
+const SEEK_GRACE_MS = 3_000;
+/** Throughput measures of a stream needed before trusting the estimate (as on the web). */
+const MIN_SAMPLES = 3;
 /** Watched from 90 % (D36). */
 const isPlayed = (positionMs: number, durationMs: number | null | undefined) =>
   Boolean(durationMs && positionMs >= durationMs * 0.9);
@@ -180,15 +187,27 @@ export default function Player() {
   const infoRef = useRef<Info | null>(null);
   infoRef.current = info;
 
-  // Auto quality inputs (D60).
+  // Auto quality inputs (D60), of the stream playing: reset when a new one loads. A new
+  // stream's first buffering is not a stall: counted as one, it brought every step up
+  // straight back down, and Auto went up and down again every five minutes, each time
+  // jumping in the video.
   const auto = useRef({
     estimate: null as number | null,
+    samples: 0,
+    /** The stream has played: buffering from now on is a stall. */
+    started: false,
     stalls: [] as number[],
     stallingSince: null as number | null,
     loadingSince: Date.now() as number | null,
     stableSince: Date.now(),
     lastUpAt: 0,
+    lastSeekAt: 0,
+    failedUps: 0,
+    /** A new stream was asked for and hasn't loaded yet. */
+    switching: false,
   });
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
 
   // Landscape, full screen. Not on iPad: iPadOS leaves rotation to the user, and a lock
   // it doesn't apply leaves the screen upright with its touches turned. A TV is both already.
@@ -231,6 +250,18 @@ export default function Player() {
         if (!local) setError(t("player.error"));
         return;
       }
+      // A restart (a seek past what's produced, another quality, a retry) keeps the tracks
+      // playing. Left out, the server picks them again by language: another track of the
+      // same language, or the default one for a track without a language. Another version
+      // has other tracks: picked again from the preferences.
+      const playing = opts.version === undefined ? infoRef.current : null;
+      const audio = opts.audio ?? playing?.audio_index ?? undefined;
+      const subtitle =
+        opts.subtitle !== undefined
+          ? (opts.subtitle ?? "off")
+          : playing
+            ? (playing.subtitle ?? "off")
+            : undefined;
       try {
         // The first start runs before the saved mode is in the state: read it here.
         const chosen = modeLoaded.current ? mode : await readQualityMode();
@@ -242,8 +273,8 @@ export default function Player() {
               id,
               capabilities: BatvisionSync.capabilities(),
               start_ms: opts.startMs !== undefined ? Math.round(opts.startMs) : undefined,
-              audio_index: opts.audio ?? undefined,
-              subtitle: opts.subtitle === undefined ? undefined : (opts.subtitle ?? "off"),
+              audio_index: audio,
+              subtitle,
               remember: opts.remember ?? false,
               quality,
               // The version playing stays (a seek, a track): the server only remembers changes.
@@ -274,6 +305,7 @@ export default function Player() {
             : t("player.error"),
         );
         setLoading(false);
+        auto.current.switching = false;
       }
     },
     [kind, id, local, offline, mode, t],
@@ -333,25 +365,31 @@ export default function Player() {
     if (mode !== "auto" || !info || local) return;
     const timer = setInterval(() => {
       const a = auto.current;
+      if (a.switching) return;
+      // Paused, nothing is needed from the network.
+      if (a.started && pausedRef.current && a.stallingSince === null) return;
+      const now = Date.now();
       const input: AutoInput = {
         current: info.quality,
         options: info.qualities,
-        estimateKbps: a.estimate,
+        estimateKbps: a.samples >= MIN_SAMPLES ? a.estimate : null,
         stalls: a.stalls,
         stallingSince: a.stallingSince,
         loadingSince: a.loadingSince,
-        now: Date.now(),
+        now,
         stableSince: a.stableSince,
         lastUpAt: a.lastUpAt,
+        failedUps: a.failedUps,
       };
       const next = autoStep(input);
       if (!next || next === info.quality) return;
       const up =
         info.qualities.findIndex((q) => q.quality === next) <
         info.qualities.findIndex((q) => q.quality === info.quality);
-      if (up) a.lastUpAt = Date.now();
-      a.stalls = [];
-      a.stableSince = Date.now();
+      if (up) a.lastUpAt = now;
+      // Down soon after going up: that step failed, the next attempt waits longer.
+      else if (a.lastUpAt && now - a.lastUpAt < UP_PROBATION_MS) a.failedUps += 1;
+      a.switching = true;
       void saveAutoLevel(next);
       void start({ startMs: positionRef.current, quality: next });
     }, AUTO_EVERY_MS);
@@ -385,6 +423,7 @@ export default function Player() {
     const streamSeconds = (target - offset) / 1000;
     // Taps add up: the next +10 s starts from here, not from the last progress event.
     positionRef.current = target;
+    auto.current.lastSeekAt = Date.now();
     setTime(streamSeconds);
     // Inside what's produced: seek; outside an HLS session: start a new one there.
     if (!info?.hls || (streamSeconds >= 0 && streamSeconds <= seekable))
@@ -535,6 +574,13 @@ export default function Player() {
           : null,
     [local, info],
   );
+  // The source the player has loaded. Until a new one loads (another track, a seek past
+  // what's produced), the old one's progress is another stream's: its time is not ours.
+  const loadedSource = useRef<typeof source>(null);
+  const lastProgress = useRef(-1);
+  useEffect(() => {
+    if (source) setLoading(true);
+  }, [source]);
 
   const title = local
     ? [local.meta.title, local.meta.episodeTitle].filter(Boolean).join(" · ")
@@ -628,28 +674,60 @@ export default function Player() {
               const preferred = tracks.find((a) => sameLanguage(a.language, local.audioLanguage));
               setLocalAudioIndex((chosen) => chosen ?? preferred?.index ?? null);
             }
+            loadedSource.current = source;
+            lastProgress.current = -1;
             setLoading(false);
-            auto.current.loadingSince = null;
-            auto.current.stableSince = Date.now();
+            Object.assign(auto.current, {
+              estimate: null,
+              samples: 0,
+              started: false,
+              stalls: [],
+              stallingSince: null,
+              loadingSince: null,
+              stableSince: Date.now(),
+              switching: false,
+            });
           }}
           onProgress={(p) => {
+            if (loadedSource.current !== source) return;
+            // The picture moves: the wait is over, whatever the buffering events said
+            // (Android TV may not send the end of one).
+            if (p.currentTime !== lastProgress.current) {
+              if (lastProgress.current >= 0) {
+                setLoading(false);
+                auto.current.started = true;
+              }
+              lastProgress.current = p.currentTime;
+            }
             setTime(p.currentTime);
             setSeekable(p.seekableDuration);
             positionRef.current = offset + p.currentTime * 1000;
           }}
           onBuffer={({ isBuffering }) => {
             const a = auto.current;
+            const now = Date.now();
             if (isBuffering) {
-              a.stallingSince = Date.now();
-              a.stalls.push(Date.now());
-            } else {
+              // Only once the stream played, and not right after a seek.
+              if (a.started && a.stallingSince === null && now - a.lastSeekAt >= SEEK_GRACE_MS) {
+                a.stallingSince = now;
+                a.stalls.push(now);
+              }
+            } else if (a.stallingSince !== null) {
               a.stallingSince = null;
-              a.stableSince = Date.now();
+              a.stableSince = now;
             }
             setLoading(isBuffering);
           }}
+          onPlaybackStateChanged={({ isPlaying }) => {
+            if (isPlaying && loadedSource.current === source) {
+              setLoading(false);
+              auto.current.started = true;
+            }
+          }}
           onBandwidthUpdate={(b) => {
+            if (loadedSource.current !== source) return;
             auto.current.estimate = b.bitrate / 1000;
+            auto.current.samples += 1;
           }}
           onEnd={() => {
             setEnded(true);
@@ -710,13 +788,16 @@ export default function Player() {
         </View>
       ) : null}
 
-      {loading && !error ? (
+      {/* With the controls, the wait turns around the play button instead. */}
+      {loading && !error && !controls ? (
         <View
           testID="player-loading"
           pointerEvents="none"
           className="absolute inset-0 items-center justify-center"
         >
-          <ActivityIndicator size="large" color={COLORS.accent} />
+          <View style={{ width: ui(52), height: ui(52) }}>
+            <Buffering track />
+          </View>
         </View>
       ) : null}
 
@@ -805,6 +886,15 @@ export default function Player() {
               ) : (
                 <Pause color={COLORS.fg} size={ui(30)} fill={COLORS.fg} />
               )}
+              {loading && !error ? (
+                <View
+                  testID="player-loading"
+                  pointerEvents="none"
+                  style={{ position: "absolute", inset: 3 }}
+                >
+                  <Buffering />
+                </View>
+              ) : null}
             </Pressable>
             <Pressable
               testID="forward-10"
@@ -1143,6 +1233,74 @@ export default function Player() {
         </Pressable>
       </Modal>
     </View>
+  );
+}
+
+/**
+ * The wait: an arc turning, filling its parent. Only shown past a short wait, so a brief
+ * stall shows nothing; gone at once when the picture moves again.
+ */
+function Buffering({ track = false }: { track?: boolean }) {
+  const turn = useRef(new Animated.Value(0)).current;
+  const shown = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const spin = Animated.loop(
+      Animated.timing(turn, {
+        toValue: 1,
+        duration: 1000,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }),
+    );
+    const fade = Animated.timing(shown, {
+      toValue: 1,
+      duration: 180,
+      delay: 350,
+      useNativeDriver: true,
+    });
+    spin.start();
+    fade.start();
+    return () => {
+      spin.stop();
+      fade.stop();
+    };
+  }, [turn, shown]);
+  // In a 100 × 100 box: a quarter of the circle, rounded ends.
+  const r = 46;
+  const around = 2 * Math.PI * r;
+  return (
+    <Animated.View
+      style={{
+        flex: 1,
+        opacity: shown,
+        transform: [
+          { rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) },
+        ],
+      }}
+    >
+      <Svg width="100%" height="100%" viewBox="0 0 100 100">
+        {track ? (
+          <Circle
+            cx={50}
+            cy={50}
+            r={r}
+            stroke="rgba(255,255,255,0.18)"
+            strokeWidth={6}
+            fill="none"
+          />
+        ) : null}
+        <Circle
+          cx={50}
+          cy={50}
+          r={r}
+          stroke={COLORS.fg}
+          strokeWidth={6}
+          strokeLinecap="round"
+          strokeDasharray={`${around * 0.26} ${around}`}
+          fill="none"
+        />
+      </Svg>
+    </Animated.View>
   );
 }
 

@@ -65,6 +65,55 @@ pub struct TranscodeJob {
     pub source_hevc: bool,
 }
 
+/// Where a session that copies the video really starts, near `start_ms` (ms).
+///
+/// A copied video can only start on a keyframe: ffmpeg keeps it from the one before
+/// `-ss`, while the audio it converts starts at `-ss` exactly. Only an fMP4 edit list
+/// then holds them apart, and Android's player ignores it: the sound came early by as
+/// much as the keyframe gap, up to ten seconds. Started on the keyframe itself, both
+/// tracks start together, and the player's clock and the subtitles count from there.
+/// `None` when it can't be found (the asked time is used then).
+pub async fn keyframe_start(ffprobe: &Path, input: &Path, start_ms: i64) -> Option<i64> {
+    let run = Command::new(ffprobe)
+        .args(["-v", "error", "-select_streams", "v:0", "-read_intervals"])
+        // The same seek as ffmpeg's `-ss`: to the keyframe at or before it.
+        .arg(format!("{:.3}%+#1", start_ms as f64 / 1000.0))
+        .args([
+            "-show_entries",
+            "packet=pts_time,flags:format=start_time",
+            "-of",
+            "default=nw=1",
+        ])
+        .arg(input)
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .ok()?
+        .ok()
+        .filter(|o| o.status.success())?;
+    parse_keyframe(&String::from_utf8_lossy(&out.stdout), start_ms)
+}
+
+/// The keyframe in `ffprobe`'s answer, in ms from the file's start, rounded up: `-ss`
+/// then lands on it and not on the one before.
+fn parse_keyframe(out: &str, start_ms: i64) -> Option<i64> {
+    let field = |name: &str| {
+        out.lines()
+            .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
+            .map(str::trim)
+    };
+    if !field("flags")?.starts_with('K') {
+        return None;
+    }
+    let pts: f64 = field("pts_time")?.parse().ok()?;
+    let origin: f64 = field("start_time")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.0);
+    let ms = ((pts - origin) * 1000.0).ceil() as i64;
+    (0..=start_ms).contains(&ms).then_some(ms)
+}
+
 /// Output size for a source scaled to `height` (even width, like `scale=-2:h`).
 fn scaled_size(width: i64, height: i64, target: i64) -> (i64, i64) {
     // ffprobe may report 0 (a damaged stream): keep 16:9 rather than divide by it.
@@ -658,6 +707,19 @@ mod tests {
             source_width: Some(1920),
             source_hevc: false,
         }
+    }
+
+    #[test]
+    fn keyframe_from_ffprobe() {
+        let out = "pts_time=10.000000\nflags=K__\nstart_time=0.000000\n";
+        assert_eq!(parse_keyframe(out, 17_000), Some(10_000));
+        // From the file's start, rounded up so that `-ss` doesn't fall before it.
+        let out = "pts_time=12.0215\nflags=K__\nstart_time=0.021000\n";
+        assert_eq!(parse_keyframe(out, 17_000), Some(12_001));
+        // Not a keyframe, after the asked time, or nothing: the asked time stays.
+        assert_eq!(parse_keyframe("pts_time=9\nflags=___\n", 17_000), None);
+        assert_eq!(parse_keyframe("pts_time=20\nflags=K__\n", 17_000), None);
+        assert_eq!(parse_keyframe("", 17_000), None);
     }
 
     fn joined(job: &TranscodeJob) -> String {
