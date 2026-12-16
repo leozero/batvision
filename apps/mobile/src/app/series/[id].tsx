@@ -3,13 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import { Check, CheckCircle2, ChevronDown, Download, Play } from "lucide-react-native";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, Text, View } from "react-native";
 import { Hero, LocalMark } from "../../components/Detail";
 import { Pressable, useFocusRing } from "../../components/Pressable";
 import { ChoiceList, Sheet } from "../../components/Sheet";
 import { TvDetailHero, TvMeta, TvRating } from "../../components/tv/TvDetail";
+import { TvEpisodes, TvSeasons } from "../../components/tv/TvEpisodes";
 import {
   Button,
   COLORS,
@@ -202,6 +203,9 @@ export default function SeriesScreen() {
   const [subscribed, setSubscribed] = useState<string | null>(null);
   const [rolling, setRolling] = useState<Rolling>("5");
   const [picking, setPicking] = useState(false);
+  // On a TV: the page, and where its seasons start, to bring them up with the episodes.
+  const page = useRef<ComponentRef<typeof ScrollView>>(null);
+  const seasonsY = useRef(0);
   const s = series.data;
   useEffect(() => {
     if (s && season === null)
@@ -296,7 +300,11 @@ export default function SeriesScreen() {
   if (IS_TV)
     return (
       <Screen edges={[]}>
-        <ScrollView fadingEdgeLength={TV_EDGE} contentContainerClassName={tvTail("pb-10")}>
+        <ScrollView
+          ref={page}
+          fadingEdgeLength={TV_EDGE}
+          contentContainerClassName={tvTail("pb-10")}
+        >
           <TvDetailHero
             backdrop={imageUrl(s.backdrop_path ?? s.poster_path, "w1280")}
             title={s.title}
@@ -338,7 +346,31 @@ export default function SeriesScreen() {
               </>
             }
           />
-          <View className="w-full max-w-3xl gap-4 px-12">{seasonsBlock}</View>
+          <View
+            style={{ gap: 10 }}
+            onLayout={(e) => {
+              seasonsY.current = e.nativeEvent.layout.y;
+            }}
+          >
+            <TvSeasons
+              seasons={s.seasons}
+              season={season}
+              onSeason={setSeason}
+              seasonPlayed={seasonPlayed}
+              marking={setPlayed.isPending && setPlayed.variables?.kind === "season"}
+              onMarkSeason={() => {
+                if (current && seasonPlayed !== null)
+                  setPlayed.mutate({ kind: "season", id: current.id, played: !seasonPlayed });
+              }}
+            />
+            <TvEpisodes
+              // A new season starts over: its next episode first.
+              key={season ?? 0}
+              episodes={episodes.data ?? []}
+              upNextId={s.up_next?.id}
+              onFocusRow={() => page.current?.scrollTo({ y: seasonsY.current - 20 })}
+            />
+          </View>
         </ScrollView>
       </Screen>
     );
