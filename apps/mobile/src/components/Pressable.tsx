@@ -15,6 +15,8 @@ type Props = Omit<ComponentProps<typeof NativePressable>, "style"> & {
    * `useFocusRing()`, rather than around the whole card with its title.
    */
   ringOnChild?: boolean;
+  /** The element shows the remote by itself (a fill, D128): no ring. */
+  noRing?: boolean;
 };
 
 /**
@@ -46,7 +48,15 @@ const RINGS = IS_TV || Platform.OS === "android";
 /**
  * React Native's Pressable, which shows which element the remote or the gamepad is on.
  */
-export function Pressable({ style, onFocus, onBlur, ringOnChild, children, ...props }: Props) {
+export function Pressable({
+  style,
+  onFocus,
+  onBlur,
+  ringOnChild,
+  noRing,
+  children,
+  ...props
+}: Props) {
   const [focused, setFocused] = useState(false);
   if (!RINGS)
     return (
@@ -65,7 +75,7 @@ export function Pressable({ style, onFocus, onBlur, ringOnChild, children, ...pr
         setFocused(false);
         onBlur?.(e);
       }}
-      style={[style, focused && !ringOnChild ? RING : null]}
+      style={[style, focused && !ringOnChild && !noRing ? RING : null]}
     >
       {(state) => (
         <Focused.Provider value={focused}>

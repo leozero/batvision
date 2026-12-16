@@ -1,5 +1,5 @@
 import { formatBytes } from "@batvision/core/bytes";
-import { formatClock, languageName, sameLanguage } from "@batvision/core/format";
+import { episodeCode, formatClock, languageName, sameLanguage } from "@batvision/core/format";
 import { defaultSubtitle, trackLanguage } from "@batvision/core/languages";
 import { type Cue, cueAt, parseWebVtt } from "@batvision/core/subtitles";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,7 +20,7 @@ import {
   Settings2,
   SkipForward,
 } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Animated,
@@ -30,6 +30,7 @@ import {
   Platform,
   ScrollView,
   Text,
+  TVFocusGuideView,
   type TVRemoteEvent,
   useTVEventHandler,
   useWindowDimensions,
@@ -89,7 +90,13 @@ export default function Player() {
   useKeepAwake();
   const { t, i18n } = useTranslation();
   const qc = useQueryClient();
-  const params = useLocalSearchParams<{ kind: Kind; id: string; offline?: string }>();
+  const params = useLocalSearchParams<{
+    kind: Kind;
+    id: string;
+    offline?: string;
+    /** "1": from the start, not from where it stopped (a TV page's "Start over"). */
+    restart?: string;
+  }>();
   const kind: Kind = params.kind === "episode" ? "episode" : "movie";
   const id = Number(params.id);
   const offline = params.offline === "1";
@@ -322,7 +329,7 @@ export default function Player() {
   // is dropped, and its session stopped, by `start`.
   // biome-ignore lint/correctness/useExhaustiveDependencies: run on mount only
   useEffect(() => {
-    void start();
+    void start(params.restart === "1" ? { startMs: 0 } : {});
     return () => {
       startSeq.current += 1;
     };
@@ -636,6 +643,234 @@ export default function Player() {
   const streamTime = (positionRef.current - offset) / 1000;
   const nextId = local ? local.nextEpisodeId : info?.next_episode_id;
 
+  // On a TV (D128): a veil at the top and the bottom only, the title in the corner, a thick
+  // bar with its picture, the time left and when it ends, the buttons in a row under it.
+  const tvShown = scrub ?? position;
+  const tvEnd = duration
+    ? new Date(Date.now() + Math.max(0, duration - position) * 1000).toLocaleTimeString(
+        i18n.language,
+        { hour: "2-digit", minute: "2-digit" },
+      )
+    : null;
+  const tvKicker = local
+    ? local.meta.episodeTitle
+      ? local.meta.title
+      : null
+    : kind === "episode"
+      ? (episode.data?.series_title ?? null)
+      : null;
+  const tvTitle = local
+    ? (local.meta.episodeTitle ?? local.meta.title)
+    : kind === "movie"
+      ? (movie.data?.title ?? "")
+      : episode.data?.title ||
+        episodeCode(episode.data?.season_number, episode.data?.episode_number);
+  const tvControls = (
+    <View pointerEvents="box-none" style={{ position: "absolute", inset: 0 }}>
+      <View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 130,
+          experimental_backgroundImage: "linear-gradient(180deg, rgba(0,0,0,0.75), rgba(0,0,0,0))",
+        }}
+      />
+      <View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          bottom: 0,
+          left: 0,
+          right: 0,
+          height: 260,
+          experimental_backgroundImage:
+            "linear-gradient(0deg, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.6) 50%, rgba(0,0,0,0) 100%)",
+        }}
+      />
+      <View
+        style={{
+          position: "absolute",
+          top: 27,
+          left: 48,
+          right: 48,
+          flexDirection: "row",
+          justifyContent: "space-between",
+          alignItems: "flex-start",
+        }}
+      >
+        <View style={{ gap: 3, flexShrink: 1 }}>
+          {tvKicker ? (
+            <Text
+              numberOfLines={1}
+              style={{
+                color: COLORS.accent,
+                fontSize: 12,
+                fontWeight: "700",
+                letterSpacing: 1.6,
+                textTransform: "uppercase",
+              }}
+            >
+              {tvKicker}
+            </Text>
+          ) : null}
+          <Text numberOfLines={1} style={{ color: COLORS.fg, fontSize: 20, fontWeight: "800" }}>
+            {tvTitle}
+          </Text>
+        </View>
+        <Text style={{ color: "#dcdce3", fontSize: 16, fontWeight: "600" }}>
+          {new Date().toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" })}
+        </Text>
+      </View>
+      <View style={{ position: "absolute", left: 48, right: 48, bottom: 27, gap: 10 }}>
+        {scrub !== null && thumbnails ? (
+          <SeekThumbnail
+            info={thumbnails}
+            at={scrub * 1000}
+            ratio={duration ? scrub / duration : 0}
+            barWidth={barWidth.current}
+            width={200}
+            bottom={108}
+          />
+        ) : null}
+        {scrub !== null && !thumbnails ? (
+          <Text
+            style={{ color: COLORS.accent, fontSize: 14, fontWeight: "800", alignSelf: "center" }}
+          >
+            {scrub >= position ? "+" : "−"}
+            {formatClock(Math.abs(scrub - position))}
+          </Text>
+        ) : null}
+        <Pressable
+          testID="seek-bar"
+          accessibilityRole="adjustable"
+          accessibilityLabel={t("player.seek")}
+          hasTVPreferredFocus={tvFocus === "seek"}
+          noRing
+          onFocus={() => setOnSeekBar(true)}
+          onBlur={() => setOnSeekBar(false)}
+          onPress={() => {
+            if (scrubRef.current !== null) commitRef.current();
+            else setPaused((p) => !p);
+          }}
+          style={{ height: 18, justifyContent: "center" }}
+          onLayout={(e) => {
+            barWidth.current = e.nativeEvent.layout.width;
+          }}
+        >
+          <View
+            style={{
+              height: onSeekBar ? 6 : 4,
+              borderRadius: 3,
+              overflow: "hidden",
+              backgroundColor: "rgba(244,244,246,0.25)",
+            }}
+          >
+            <View
+              style={{
+                height: "100%",
+                width: `${duration ? Math.min(100, (position / duration) * 100) : 0}%`,
+                backgroundColor: COLORS.accent,
+              }}
+            />
+          </View>
+          {onSeekBar && duration ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                left: `${Math.min(100, (tvShown / duration) * 100)}%`,
+                width: 16,
+                height: 16,
+                marginLeft: -8,
+                borderRadius: 8,
+                backgroundColor: COLORS.accent,
+                boxShadow: "0 0 0 4px rgba(244,183,64,0.35)",
+              }}
+            />
+          ) : null}
+        </Pressable>
+        <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+          <Text testID="player-time" style={{ color: "#dcdce3", fontSize: 14, fontWeight: "600" }}>
+            {formatClock(tvShown)}
+          </Text>
+          <Text style={{ color: "#dcdce3", fontSize: 14, fontWeight: "600" }}>
+            {duration
+              ? `−${formatClock(Math.max(0, duration - tvShown))}${tvEnd ? ` · ${t("tv.endsAt", { time: tvEnd })}` : ""}`
+              : ""}
+          </Text>
+        </View>
+        {/* Down from the bar lands on Play, or on the button last used, not on the nearest. */}
+        <TVFocusGuideView
+          autoFocus
+          style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 }}
+        >
+          <TvRound
+            testID="play-pause"
+            label={t(paused ? "player.play" : "player.pause")}
+            preferred={remote && tvFocus === "play"}
+            onPress={() => setPaused((p) => !p)}
+            icon={(color) =>
+              paused ? (
+                <Play color={color} fill={color} size={16} />
+              ) : (
+                <Pause color={color} fill={color} size={16} />
+              )
+            }
+          >
+            {loading && !error ? (
+              <View
+                testID="player-loading"
+                pointerEvents="none"
+                style={{ position: "absolute", inset: 2 }}
+              >
+                <Buffering />
+              </View>
+            ) : null}
+          </TvRound>
+          <TvRound
+            testID="back-10"
+            label={t("player.back10")}
+            onPress={() => seekTo(positionRef.current - 10_000)}
+            icon={(color) => <RotateCcw color={color} size={16} />}
+          />
+          <TvRound
+            testID="forward-10"
+            label={t("player.forward10")}
+            onPress={() => seekTo(positionRef.current + 10_000)}
+            icon={(color) => <RotateCw color={color} size={16} />}
+          />
+          <View style={{ flex: 1 }} />
+          {local || info ? (
+            <TvPill
+              testID="tracks-menu"
+              label={t("player.tracks")}
+              onPress={() => setSheet("tracks")}
+              icon={(color) => <Languages color={color} size={15} />}
+            />
+          ) : null}
+          {!local ? (
+            <TvPill
+              testID="quality-menu"
+              label={t("player.quality")}
+              onPress={() => setSheet("quality")}
+              icon={(color) => <Settings2 color={color} size={15} />}
+            />
+          ) : null}
+          {nextId && kind === "episode" ? (
+            <TvPill
+              label={t("player.nextEpisode")}
+              onPress={goNext}
+              icon={(color) => <SkipForward color={color} size={15} />}
+            />
+          ) : null}
+        </TVFocusGuideView>
+      </View>
+    </View>
+  );
+
   return (
     <View className="flex-1 bg-black">
       <StatusBar hidden />
@@ -814,7 +1049,8 @@ export default function Player() {
         </View>
       ) : null}
 
-      {controls ? (
+      {controls && IS_TV ? tvControls : null}
+      {controls && !IS_TV ? (
         <View
           pointerEvents="box-none"
           className="absolute inset-0 justify-between bg-black/40"
@@ -1008,7 +1244,9 @@ export default function Player() {
           pointerEvents="box-none"
           className="absolute inset-x-0 items-center px-8"
           // Above the seek bar while the controls show.
-          style={{ bottom: insets.bottom + ui(controls ? 112 : 32) }}
+          style={{
+            bottom: insets.bottom + (IS_TV ? (controls ? 150 : 40) : ui(controls ? 112 : 32)),
+          }}
         >
           <Text
             testID="subtitle-cue"
@@ -1042,7 +1280,7 @@ export default function Player() {
             accessible={false}
             focusable={!remote}
             ringOnChild
-            className="max-h-full w-80 rounded-card bg-surface p-4"
+            className={`max-h-full ${IS_TV ? "w-96" : "w-80"} rounded-card bg-surface p-4`}
             onPress={() => {}}
           >
             <ScrollView contentContainerClassName="gap-1">
@@ -1313,36 +1551,42 @@ function SeekThumbnail({
   at,
   ratio,
   barWidth,
+  width = THUMB_WIDTH,
+  bottom = 56,
 }: {
   info: Schemas["TrickplayInfo"];
   at: number;
   ratio: number;
   barWidth: number;
+  /** Bigger on a TV, seen from the couch. */
+  width?: number;
+  /** Above the seek bar, from the bottom of the controls. */
+  bottom?: number;
 }) {
   const n = Math.min(info.count - 1, Math.max(0, Math.floor(at / info.interval_ms)));
   const perSheet = info.columns * info.rows;
   const sheet = info.sheets[Math.floor(n / perSheet)];
   const cell = n % perSheet;
-  const scale = THUMB_WIDTH / info.width;
+  const scale = width / info.width;
   const height = info.height * scale;
-  const left = Math.min(Math.max(0, ratio * barWidth - THUMB_WIDTH / 2), barWidth - THUMB_WIDTH);
+  const left = Math.min(Math.max(0, ratio * barWidth - width / 2), barWidth - width);
   return (
     <View
       testID="seek-thumbnail"
       pointerEvents="none"
       className="absolute overflow-hidden rounded-lg border border-white/15 bg-black"
-      style={{ left, bottom: 56, width: THUMB_WIDTH }}
+      style={{ left, bottom, width }}
     >
-      <View style={{ width: THUMB_WIDTH, height, overflow: "hidden" }}>
+      <View style={{ width, height, overflow: "hidden" }}>
         {sheet ? (
           <Image
             source={{ uri: absolute(sheet) }}
             cachePolicy="memory-disk"
             style={{
               position: "absolute",
-              width: info.columns * THUMB_WIDTH,
+              width: info.columns * width,
               height: info.rows * height,
-              left: -(cell % info.columns) * THUMB_WIDTH,
+              left: -(cell % info.columns) * width,
               top: -Math.floor(cell / info.columns) * height,
             }}
           />
@@ -1350,5 +1594,87 @@ function SeekThumbnail({
       </View>
       <Text className="bg-black/85 py-1 text-center text-xs text-fg">{formatClock(at / 1000)}</Text>
     </View>
+  );
+}
+
+/** A round button of the TV's controls (D128): amber under the remote. */
+function TvRound({
+  label,
+  icon,
+  onPress,
+  preferred,
+  testID,
+  children,
+}: {
+  label: string;
+  icon: (color: string) => ReactNode;
+  onPress: () => void;
+  preferred?: boolean;
+  testID?: string;
+  children?: ReactNode;
+}) {
+  const [focused, setFocused] = useState(false);
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hasTVPreferredFocus={preferred}
+      noRing
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onPress={onPress}
+      style={{
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: focused ? COLORS.accent : "rgba(244,244,246,0.14)",
+        transform: focused ? [{ scale: 1.08 }] : undefined,
+      }}
+    >
+      {icon(focused ? COLORS.accentInk : COLORS.fg)}
+      {children}
+    </Pressable>
+  );
+}
+
+/** A button with its label, on the right of the TV's controls (D128). */
+function TvPill({
+  label,
+  icon,
+  onPress,
+  testID,
+}: {
+  label: string;
+  icon: (color: string) => ReactNode;
+  onPress: () => void;
+  testID?: string;
+}) {
+  const [focused, setFocused] = useState(false);
+  const color = focused ? COLORS.accentInk : COLORS.fg;
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      noRing
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onPress={onPress}
+      style={{
+        height: 40,
+        paddingHorizontal: 16,
+        borderRadius: 20,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 7,
+        backgroundColor: focused ? COLORS.accent : "rgba(244,244,246,0.14)",
+        transform: focused ? [{ scale: 1.05 }] : undefined,
+      }}
+    >
+      {icon(color)}
+      <Text style={{ color, fontSize: 13, fontWeight: "700" }}>{label}</Text>
+    </Pressable>
   );
 }

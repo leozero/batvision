@@ -1,7 +1,14 @@
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import { BookmarkCheck, Check, Film, HardDriveDownload } from "lucide-react-native";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import {
+  type ComponentProps,
+  cloneElement,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { ActivityIndicator, Text, TextInput, type TextInputProps, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -9,7 +16,7 @@ import type { Schemas } from "../lib/api";
 import { COLORS } from "../lib/colors";
 import { ui } from "../lib/scale";
 import { useSyncState } from "../lib/sync";
-import { IS_TV } from "../lib/tv";
+import { IS_TV, TV_SIZE } from "../lib/tv";
 import { Pressable, useFocusRing } from "./Pressable";
 
 export { COLORS };
@@ -59,6 +66,20 @@ export function Button({
   testID,
   tvFocus,
 }: ButtonProps) {
+  if (IS_TV)
+    return (
+      <TvButton
+        variant={variant}
+        loading={loading}
+        disabled={disabled}
+        icon={icon}
+        testID={testID}
+        tvFocus={tvFocus}
+        onPress={onPress}
+      >
+        {children}
+      </TvButton>
+    );
   const tone =
     variant === "primary" ? "bg-accent" : variant === "danger" ? "bg-danger/15" : "bg-surface-2";
   const text =
@@ -79,6 +100,77 @@ export function Button({
       )}
       {typeof children === "string" ? (
         <Text className={`font-semibold ${text}`}>{children}</Text>
+      ) : (
+        children
+      )}
+    </Pressable>
+  );
+}
+
+/**
+ * A button on a TV (D128): seen from the couch, only the one under the remote is amber,
+ * a little bigger; the others are pale, the main one with amber text. A pill, 40 points
+ * high, its text at 15.
+ */
+function TvButton({
+  children,
+  onPress,
+  variant = "ghost",
+  loading,
+  disabled,
+  icon,
+  testID,
+  tvFocus,
+}: ButtonProps) {
+  const [focused, setFocused] = useState(false);
+  const color = focused
+    ? variant === "danger"
+      ? COLORS.bg
+      : COLORS.accentInk
+    : variant === "primary"
+      ? COLORS.accent
+      : variant === "danger"
+        ? COLORS.danger
+        : COLORS.fg;
+  const background = focused
+    ? variant === "danger"
+      ? COLORS.danger
+      : COLORS.accent
+    : variant === "danger"
+      ? "rgba(240,97,109,0.15)"
+      : "rgba(244,244,246,0.12)";
+  // Its icon takes the button's text color.
+  const tinted = isValidElement(icon)
+    ? cloneElement(icon as ReactElement<{ color?: string }>, { color })
+    : icon;
+  return (
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      onPress={onPress}
+      hasTVPreferredFocus={tvFocus}
+      disabled={disabled || loading}
+      noRing
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      style={{
+        height: 40,
+        paddingHorizontal: 20,
+        borderRadius: 20,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 8,
+        backgroundColor: background,
+        opacity: disabled ? 0.5 : 1,
+        transform: focused ? [{ scale: 1.05 }] : undefined,
+      }}
+    >
+      {loading ? <ActivityIndicator color={color} /> : tinted}
+      {typeof children === "string" ? (
+        <Text style={{ color, fontSize: TV_SIZE.body, fontWeight: focused ? "800" : "700" }}>
+          {children}
+        </Text>
       ) : (
         children
       )}

@@ -418,6 +418,10 @@ export const en: Shape<typeof fr> = {
       "Enter the code shown on the TV (or on another device) to sign it in to your account.",
     codeUnknown: "No device shows this code: check it, or wait for a new one on the TV.",
     approve: "Connect",
+    hintPlay: "Play",
+    hold: "Hold OK",
+    hintDetails: "Details",
+    endsAt: "ends at {{time}}",
   },
   desktop: {
     updateReady: "Version {{version}} is ready: click to restart and install it.",
