@@ -114,6 +114,12 @@ fn parse_keyframe(out: &str, start_ms: i64) -> Option<i64> {
     (0..=start_ms).contains(&ms).then_some(ms)
 }
 
+/// How far past a keyframe `-ss` goes for a copied video to start on it. When a video has
+/// B-frames and its format seeks by decoding time (Matroska), ffmpeg seeks 3/23 s before
+/// `-ss`: asked for the keyframe itself, it started on the one before, and the stream
+/// began up to ten seconds before `start_ms`, the subtitles that much early.
+const SEEK_MARGIN_MS: i64 = 131;
+
 /// Output size for a source scaled to `height` (even width, like `scale=-2:h`).
 fn scaled_size(width: i64, height: i64, target: i64) -> (i64, i64) {
     // ffprobe may report 0 (a damaged stream): keep 16:9 rather than divide by it.
@@ -160,7 +166,13 @@ pub fn ffmpeg_args(job: &TranscodeJob, source_height: Option<i64>, out_dir: &Pat
         args.extend(gpu::input_args(source));
     }
     if job.start_ms > 0 {
-        args.extend(["-ss".into(), format!("{:.3}", job.start_ms as f64 / 1000.0)]);
+        // A copied video starts on the keyframe `start_ms` names (see `keyframe_start`),
+        // which ffmpeg only reaches when asked a little past it.
+        let seek_ms = match (&video, encode_video) {
+            (Some(_), false) => job.start_ms + SEEK_MARGIN_MS,
+            _ => job.start_ms,
+        };
+        args.extend(["-ss".into(), format!("{:.3}", seek_ms as f64 / 1000.0)]);
     }
     args.extend(["-i".into(), job.input.to_string_lossy().into_owned()]);
 
@@ -734,6 +746,19 @@ mod tests {
         assert!(args.contains("-hls_segment_type fmp4"));
         assert!(args.ends_with("/cache/s1/seg%05d.m4s /cache/s1/index.m3u8"));
         assert!(!args.contains("-ss"));
+    }
+
+    #[test]
+    fn copied_video_is_sought_just_past_its_keyframe() {
+        for method in [Method::Remux, Method::TranscodeAudio] {
+            let mut j = job(method);
+            j.start_ms = 316_250;
+            assert!(joined(&j).contains("-ss 316.381 -i"), "{method:?}");
+        }
+        // Decoded, the video starts at `-ss` exactly.
+        let mut j = job(Method::Transcode);
+        j.start_ms = 316_250;
+        assert!(joined(&j).contains("-ss 316.250 -i"));
     }
 
     #[test]

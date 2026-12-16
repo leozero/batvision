@@ -186,6 +186,11 @@ function readVolume() {
   }
 }
 
+/** iPhone's own full-screen player, which hides our subtitles: there it draws the track. */
+function nativeFullscreen(video: HTMLVideoElement | null): boolean {
+  return !!(video as { webkitDisplayingFullscreen?: boolean } | null)?.webkitDisplayingFullscreen;
+}
+
 export function PlayerPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -620,10 +625,18 @@ export function PlayerPage() {
       detach?.();
       detach = attach();
     };
+    // WebKit (Safari, every iPad browser) shows a `default` track by itself once loaded,
+    // over ours: the subtitles came twice, the second under the controls.
+    const onChange = () => {
+      const track = video.textTracks[0];
+      if (track?.mode === "showing" && !nativeFullscreen(video)) track.mode = "hidden";
+    };
     video.textTracks.addEventListener("addtrack", onAdd);
+    video.textTracks.addEventListener("change", onChange);
     return () => {
       detach?.();
       video.textTracks.removeEventListener("addtrack", onAdd);
+      video.textTracks.removeEventListener("change", onChange);
     };
   }, [info?.subtitle_url]);
 
@@ -783,10 +796,8 @@ export function PlayerPage() {
     const onChange = () => {
       setFullscreen(isFullscreen(document, video));
       // iPhone: the system player hides our subtitles, so it draws the track itself.
-      const native = !!(video as { webkitDisplayingFullscreen?: boolean } | null)
-        ?.webkitDisplayingFullscreen;
       const track = video?.textTracks[0];
-      if (track) track.mode = native ? "showing" : "hidden";
+      if (track) track.mode = nativeFullscreen(video) ? "showing" : "hidden";
     };
     return onFullscreenChange(document, video, onChange);
   }, []);
