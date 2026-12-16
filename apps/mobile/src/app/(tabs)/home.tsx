@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { Pressable } from "../../components/Pressable";
+import { TvHome } from "../../components/tv/TvHome";
 import { UpdateBanner } from "../../components/UpdateBanner";
 import { EmptyState, Loading, Poster, type PosterBadges, Screen } from "../../components/ui";
 import { VersionBanner } from "../../components/VersionBanner";
@@ -108,7 +109,12 @@ function homeCard(item: Schemas["HomeItem"]): Card {
   };
 }
 
+/** Home on a TV: its own layout (D128). */
 export default function HomeScreen() {
+  return IS_TV ? <TvHome /> : <PhoneHome />;
+}
+
+function PhoneHome() {
   const { t } = useTranslation();
   const home = useQuery(homeQuery);
   if (home.isPending) return <Loading />;

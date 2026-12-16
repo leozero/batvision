@@ -3,12 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
 import { Check, CheckCircle2, ChevronDown, Download, Play } from "lucide-react-native";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ComponentRef, type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, Text, View } from "react-native";
 import { Hero, LocalMark } from "../../components/Detail";
 import { Pressable, useFocusRing } from "../../components/Pressable";
 import { ChoiceList, Sheet } from "../../components/Sheet";
+import { TvDetailHero, TvMeta, TvRating } from "../../components/tv/TvDetail";
+import { TvEpisodes, TvSeasons } from "../../components/tv/TvEpisodes";
 import {
   Button,
   COLORS,
@@ -201,6 +203,9 @@ export default function SeriesScreen() {
   const [subscribed, setSubscribed] = useState<string | null>(null);
   const [rolling, setRolling] = useState<Rolling>("5");
   const [picking, setPicking] = useState(false);
+  // On a TV: the page, and where its seasons start, to bring them up with the episodes.
+  const page = useRef<ComponentRef<typeof ScrollView>>(null);
+  const seasonsY = useRef(0);
   const s = series.data;
   useEffect(() => {
     if (s && season === null)
@@ -241,6 +246,134 @@ export default function SeriesScreen() {
       { onSuccess: () => setSubscribed(mode) },
     );
   };
+  const seasonsBlock = (
+    <>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        // Room for the ring around the season the remote is on (D112), the first season
+        // still lined up with the page.
+        className={IS_TV ? "-mx-2" : undefined}
+        contentContainerClassName={`gap-2 ${IS_TV ? "px-2 py-2" : ""}`}
+      >
+        {s.seasons.map((x) => (
+          <Pressable
+            key={x.season_number}
+            onPress={() => setSeason(x.season_number)}
+            className={`rounded-full px-3 py-2 ${x.season_number === season ? "bg-accent" : "bg-surface-2"}`}
+          >
+            <Text
+              className={`text-xs font-semibold ${x.season_number === season ? "text-accent-ink" : "text-muted"}`}
+            >
+              {x.season_number === 0
+                ? t("detail.specials")
+                : t("detail.season", { number: x.season_number })}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+      {current ? (
+        <Pressable
+          testID="played-season"
+          accessibilityRole="button"
+          hitSlop={8}
+          disabled={seasonPlayed === null || setPlayed.isPending}
+          onPress={() =>
+            setPlayed.mutate({ kind: "season", id: current.id, played: !seasonPlayed })
+          }
+          className={`flex-row items-center gap-2 self-start rounded-md active:opacity-70 ${seasonPlayed === null ? "opacity-50" : ""}`}
+        >
+          <CheckCircle2 color={seasonPlayed ? COLORS.success : COLORS.muted} size={ui(16)} />
+          <Text className="text-sm font-semibold text-muted">
+            {seasonPlayed ? t("detail.markSeasonUnwatched") : t("detail.markSeasonWatched")}
+          </Text>
+        </Pressable>
+      ) : null}
+      <View className="divide-y divide-line">
+        {(episodes.data ?? []).map((e) => (
+          <Episode key={e.id} e={e} />
+        ))}
+      </View>
+    </>
+  );
+  // A TV has its own page top, the picture over the whole screen (D128).
+  if (IS_TV)
+    return (
+      <Screen edges={[]}>
+        <ScrollView
+          ref={page}
+          fadingEdgeLength={TV_EDGE}
+          contentContainerClassName={tvTail("pb-10")}
+        >
+          <TvDetailHero
+            backdrop={imageUrl(s.backdrop_path ?? s.poster_path, "w1280")}
+            title={s.title}
+            meta={
+              <TvMeta
+                parts={[
+                  s.year ? String(s.year) : null,
+                  t("detail.seasonCount", {
+                    count: s.seasons.filter((x) => x.season_number > 0).length,
+                  }),
+                ]}
+              >
+                <TvRating ratings={s.ratings} />
+              </TvMeta>
+            }
+            overview={s.overview}
+            actions={
+              <>
+                {s.up_next ? (
+                  <Button
+                    testID="play"
+                    variant="primary"
+                    tvFocus
+                    icon={<Play color={COLORS.accentInk} size={16} fill={COLORS.accentInk} />}
+                    onPress={() => router.push(`/watch/episode/${s.up_next?.id}`)}
+                  >
+                    {playLabel}
+                  </Button>
+                ) : null}
+                <SeriesWatchlistButton series={s} />
+                <Button
+                  testID="played-series"
+                  icon={<Check color={COLORS.fg} size={16} />}
+                  loading={setPlayed.isPending && setPlayed.variables?.kind === "series"}
+                  onPress={() => setPlayed.mutate({ kind: "series", id, played: !allPlayed })}
+                >
+                  {allPlayed ? t("detail.markUnwatched") : t("detail.markSeriesWatched")}
+                </Button>
+              </>
+            }
+          />
+          <View
+            style={{ gap: 10 }}
+            onLayout={(e) => {
+              seasonsY.current = e.nativeEvent.layout.y;
+            }}
+          >
+            <TvSeasons
+              seasons={s.seasons}
+              season={season}
+              onSeason={setSeason}
+              seasonPlayed={seasonPlayed}
+              marking={setPlayed.isPending && setPlayed.variables?.kind === "season"}
+              onMarkSeason={() => {
+                if (current && seasonPlayed !== null)
+                  setPlayed.mutate({ kind: "season", id: current.id, played: !seasonPlayed });
+              }}
+            />
+            <TvEpisodes
+              // A new season starts over: its next episode first.
+              key={season ?? 0}
+              episodes={episodes.data ?? []}
+              upNextId={s.up_next?.id}
+              onFocusRow={() => page.current?.scrollTo({ y: seasonsY.current - 20 })}
+            />
+          </View>
+        </ScrollView>
+      </Screen>
+    );
   return (
     <Screen edges={[]}>
       <ScrollView fadingEdgeLength={TV_EDGE} contentContainerClassName={tvTail("pb-10")}>
@@ -335,52 +468,7 @@ export default function SeriesScreen() {
               {s.overview}
             </Text>
           ) : null}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            // Room for the ring around the season the remote is on (D112), the first season
-            // still lined up with the page.
-            className={IS_TV ? "-mx-2" : undefined}
-            contentContainerClassName={`gap-2 ${IS_TV ? "px-2 py-2" : ""}`}
-          >
-            {s.seasons.map((x) => (
-              <Pressable
-                key={x.season_number}
-                onPress={() => setSeason(x.season_number)}
-                className={`rounded-full px-3 py-2 ${x.season_number === season ? "bg-accent" : "bg-surface-2"}`}
-              >
-                <Text
-                  className={`text-xs font-semibold ${x.season_number === season ? "text-accent-ink" : "text-muted"}`}
-                >
-                  {x.season_number === 0
-                    ? t("detail.specials")
-                    : t("detail.season", { number: x.season_number })}
-                </Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-          {current ? (
-            <Pressable
-              testID="played-season"
-              accessibilityRole="button"
-              hitSlop={8}
-              disabled={seasonPlayed === null || setPlayed.isPending}
-              onPress={() =>
-                setPlayed.mutate({ kind: "season", id: current.id, played: !seasonPlayed })
-              }
-              className={`flex-row items-center gap-2 self-start rounded-md active:opacity-70 ${seasonPlayed === null ? "opacity-50" : ""}`}
-            >
-              <CheckCircle2 color={seasonPlayed ? COLORS.success : COLORS.muted} size={ui(16)} />
-              <Text className="text-sm font-semibold text-muted">
-                {seasonPlayed ? t("detail.markSeasonUnwatched") : t("detail.markSeasonWatched")}
-              </Text>
-            </Pressable>
-          ) : null}
-          <View className="divide-y divide-line">
-            {(episodes.data ?? []).map((e) => (
-              <Episode key={e.id} e={e} />
-            ))}
-          </View>
+          {seasonsBlock}
         </View>
       </ScrollView>
     </Screen>

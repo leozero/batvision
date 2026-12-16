@@ -8,6 +8,7 @@ import { ScrollView, Text, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { Hero, LocalMark, WatchedMark } from "../../components/Detail";
 import { Pressable } from "../../components/Pressable";
+import { TvMovie } from "../../components/tv/TvMovie";
 import {
   Button,
   COLORS,
@@ -50,6 +51,8 @@ export default function MovieScreen() {
   if (movie.isPending) return <Loading />;
   const m = movie.data;
   if (!m) return <Loading />;
+  // A TV has its own page, the picture over the whole screen (D128).
+  if (IS_TV) return <TvMovie m={m} />;
   const resume = m.position_ms > 0 && !m.played;
   return (
     <Screen edges={[]}>

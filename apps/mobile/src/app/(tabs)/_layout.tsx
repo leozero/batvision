@@ -10,6 +10,11 @@ import { ui, uiScale } from "../../lib/scale";
 import { BatvisionSync } from "../../lib/sync";
 import { IS_TV } from "../../lib/tv";
 
+/** The rail's own icon size on a TV (D128), the phone's otherwise. */
+function iconSize(size: number): number {
+  return IS_TV ? size : ui(22);
+}
+
 export default function TabsLayout() {
   const { t } = useTranslation();
   const me = useQuery(meQuery);
@@ -43,7 +48,7 @@ export default function TabsLayout() {
         options={{
           tabBarButtonTestID: "tab-home",
           title: t("nav.home"),
-          tabBarIcon: ({ color }) => <Home color={color} size={ui(22)} />,
+          tabBarIcon: ({ color, size }) => <Home color={color} size={iconSize(size)} />,
         }}
       />
       <Tabs.Screen
@@ -51,7 +56,7 @@ export default function TabsLayout() {
         options={{
           tabBarButtonTestID: "tab-movies",
           title: t("nav.movies"),
-          tabBarIcon: ({ color }) => <Film color={color} size={ui(22)} />,
+          tabBarIcon: ({ color, size }) => <Film color={color} size={iconSize(size)} />,
         }}
       />
       <Tabs.Screen
@@ -59,7 +64,7 @@ export default function TabsLayout() {
         options={{
           tabBarButtonTestID: "tab-series",
           title: t("nav.series"),
-          tabBarIcon: ({ color }) => <Tv color={color} size={ui(22)} />,
+          tabBarIcon: ({ color, size }) => <Tv color={color} size={iconSize(size)} />,
         }}
       />
       <Tabs.Screen
@@ -67,7 +72,7 @@ export default function TabsLayout() {
         options={{
           tabBarButtonTestID: "tab-watchlist",
           title: t("nav.watchlist"),
-          tabBarIcon: ({ color }) => <Bookmark color={color} size={ui(22)} />,
+          tabBarIcon: ({ color, size }) => <Bookmark color={color} size={iconSize(size)} />,
         }}
       />
       <Tabs.Screen
@@ -75,7 +80,7 @@ export default function TabsLayout() {
         options={{
           tabBarButtonTestID: "tab-downloads",
           title: t("nav.downloads"),
-          tabBarIcon: ({ color }) => <Download color={color} size={ui(22)} />,
+          tabBarIcon: ({ color, size }) => <Download color={color} size={iconSize(size)} />,
         }}
       />
     </Tabs>

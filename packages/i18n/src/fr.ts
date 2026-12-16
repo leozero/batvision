@@ -421,6 +421,10 @@ export const fr = {
     codeUnknown:
       "Aucun appareil n'affiche ce code : vérifiez-le, ou attendez le suivant sur la TV.",
     approve: "Connecter",
+    hintPlay: "Lecture",
+    hold: "OK maintenu",
+    hintDetails: "Fiche",
+    endsAt: "fin à {{time}}",
   },
   desktop: {
     updateReady: "La version {{version}} est prête : cliquez pour redémarrer et l'installer.",

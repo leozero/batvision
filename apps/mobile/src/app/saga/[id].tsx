@@ -6,28 +6,13 @@ import { ScrollView, Text, View } from "react-native";
 import { Hero } from "../../components/Detail";
 import { Pressable } from "../../components/Pressable";
 import { COLORS, LoadError, Loading, Muted, Poster, Rating, Screen } from "../../components/ui";
-import { imageUrl, type Schemas } from "../../lib/api";
+import { imageUrl } from "../../lib/api";
 import { setMovieList } from "../../lib/browse";
 import { useMeasuredGrid } from "../../lib/layout";
 import { collectionQuery } from "../../lib/queries";
+import { sagaEntries } from "../../lib/saga";
 import { ui } from "../../lib/scale";
 import { TV_EDGE, tvGap, tvTail } from "../../lib/tv";
-
-type SagaEntry =
-  | { kind: "owned"; movie: Schemas["MovieSummary"] }
-  | { kind: "missing"; movie: Schemas["MissingMovie"] };
-
-/** The library's movies with the missing ones slotted in, all in release order. */
-function sagaEntries(saga: Schemas["CollectionDetail"]): SagaEntry[] {
-  // A missing movie at `position` p goes after the library's first p movies.
-  const owned = saga.movies.map((movie, i) => ({ kind: "owned" as const, movie, at: i + 0.5 }));
-  const missing = saga.missing.map((movie) => ({
-    kind: "missing" as const,
-    movie,
-    at: movie.position,
-  }));
-  return [...missing, ...owned].sort((a, b) => a.at - b.at);
-}
 
 /**
  * A saga (D101): the movies of a TMDB collection in release order, the ones the library
