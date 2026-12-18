@@ -1982,6 +1982,11 @@ export interface components {
             position_ms: number;
         };
         ProgressResult: {
+            /**
+             * @description Not recorded: another device watched this item after this player opened, and this
+             *     one hasn't played on 30 s since (D129).
+             */
+            held: boolean;
             /** @description True once watched past 90 %: the client can offer the next episode. */
             played: boolean;
         };

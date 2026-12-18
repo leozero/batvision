@@ -33,6 +33,9 @@ pub struct ProgressReport {
 pub struct ProgressResult {
     /// True once watched past 90 %: the client can offer the next episode.
     pub played: bool,
+    /// Not recorded: another device watched this item after this player opened, and this
+    /// one hasn't played on 30 s since (D129).
+    pub held: bool,
 }
 
 /// Reports the playback position (every few seconds, on pause and on exit).
@@ -44,15 +47,19 @@ pub async fn report_progress(
     current: CurrentDevice,
     Json(report): Json<ProgressReport>,
 ) -> ApiResult<Json<ProgressResult>> {
-    let played = userdata::record_progress(
+    let recorded = userdata::record_progress(
         &state.db,
         current.user.id,
+        current.device_id,
         report.kind,
         report.id,
         report.position_ms,
     )
     .await?;
-    Ok(Json(ProgressResult { played }))
+    Ok(Json(ProgressResult {
+        played: recorded.played,
+        held: recorded.held,
+    }))
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -70,7 +77,15 @@ pub async fn set_played(
     Path((kind, id)): Path<(MarkableKind, i64)>,
     Json(req): Json<SetPlayedRequest>,
 ) -> ApiResult<StatusCode> {
-    userdata::set_played(&state.db, current.user.id, kind, id, req.played).await?;
+    userdata::set_played(
+        &state.db,
+        current.user.id,
+        current.device_id,
+        kind,
+        id,
+        req.played,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

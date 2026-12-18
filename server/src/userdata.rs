@@ -13,6 +13,9 @@ use crate::{
 pub const MIN_RESUME_MS: i64 = 60_000;
 /// Watched past this share of its duration, an item counts as played.
 pub const PLAYED_RATIO: f64 = 0.9;
+/// How far a player held back (another device watched the item since it opened) must
+/// play on before it takes over (D129): enough to tell watching from a player left open.
+pub const TAKE_OVER_MS: i64 = 30_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
@@ -93,21 +96,149 @@ async fn ensure_exists(db: &Db, kind: PlayableKind, id: i64) -> ApiResult<()> {
     }
 }
 
-/// Records a playback position. Returns whether the item is now played.
+/// What to do with a progress report (D129). Pure, for testing.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReportDecision {
+    /// Store it. `took_over`: the device was held back and has now played on enough.
+    Record { took_over: bool },
+    /// Ignore it: another device watched the item after this player opened. `from_ms`
+    /// is where this player stood when it was first held back.
+    Hold { from_ms: i64 },
+}
+
+/// `last_write`: which device last wrote the item's state (`None` before D129) and when;
+/// `open`: when this device opened the item's player and where it was first held back.
+pub fn decide_report(
+    device_id: i64,
+    last_write: Option<(Option<i64>, i64)>,
+    open: Option<(i64, Option<i64>)>,
+    position_ms: i64,
+) -> ReportDecision {
+    let Some((Some(writer), written_at)) = last_write else {
+        return ReportDecision::Record { took_over: false };
+    };
+    if writer == device_id || open.is_some_and(|(opened_at, _)| written_at <= opened_at) {
+        return ReportDecision::Record { took_over: false };
+    }
+    let from_ms = open.and_then(|(_, held)| held).unwrap_or(position_ms);
+    if position_ms - from_ms >= TAKE_OVER_MS {
+        ReportDecision::Record { took_over: true }
+    } else {
+        ReportDecision::Hold { from_ms }
+    }
+}
+
+/// Notes that `device_id` opened an item's player. `fresh`: opened from the item, on the
+/// state just read; otherwise the same player restarting (a seek, another track, a
+/// retry), which keeps the time it was opened.
+pub async fn note_open(
+    db: &Db,
+    device_id: i64,
+    kind: PlayableKind,
+    id: i64,
+    fresh: bool,
+) -> ApiResult<()> {
+    let query = if fresh {
+        "INSERT INTO playback_opens (device_id, item_kind, item_id, opened_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (device_id, item_kind, item_id) DO UPDATE SET
+           opened_at = excluded.opened_at, held_from_ms = NULL"
+    } else {
+        "INSERT INTO playback_opens (device_id, item_kind, item_id, opened_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (device_id, item_kind, item_id) DO NOTHING"
+    };
+    sqlx::query(query)
+        .bind(device_id)
+        .bind(kind.as_str())
+        .bind(id)
+        .bind(now())
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// What a progress report did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Recorded {
+    /// The item is played (now, or already when the report was held back).
+    pub played: bool,
+    /// Not stored: another device watched the item since this player opened (D129).
+    pub held: bool,
+}
+
+/// Records a playback position reported by `device_id`, unless another device watched
+/// the item after this player opened (D129).
 pub async fn record_progress(
     db: &Db,
     user_id: i64,
+    device_id: i64,
     kind: PlayableKind,
     id: i64,
     position_ms: i64,
-) -> ApiResult<bool> {
+) -> ApiResult<Recorded> {
     ensure_exists(db, kind, id).await?;
-    let duration = duration_of(db, Some(user_id), kind, id).await?;
+    let position_ms = position_ms.max(0);
+    let last_write: Option<(Option<i64>, i64, bool)> = sqlx::query_as(
+        "SELECT updated_by_device, updated_at, played FROM user_item_data
+         WHERE user_id = ? AND item_kind = ? AND item_id = ?",
+    )
+    .bind(user_id)
+    .bind(kind.as_str())
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
+    let open: Option<(i64, Option<i64>)> = sqlx::query_as(
+        "SELECT opened_at, held_from_ms FROM playback_opens
+         WHERE device_id = ? AND item_kind = ? AND item_id = ?",
+    )
+    .bind(device_id)
+    .bind(kind.as_str())
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
     let now = now();
-    match progress_outcome(position_ms.max(0), duration) {
+    match decide_report(
+        device_id,
+        last_write.map(|(by, at, _)| (by, at)),
+        open,
+        position_ms,
+    ) {
+        ReportDecision::Hold { from_ms } => {
+            // Opened before this was known (no open noted): as if before everything.
+            sqlx::query(
+                "INSERT INTO playback_opens (device_id, item_kind, item_id, opened_at, held_from_ms)
+                 VALUES (?, ?, ?, 0, ?)
+                 ON CONFLICT (device_id, item_kind, item_id) DO UPDATE SET held_from_ms = excluded.held_from_ms",
+            )
+            .bind(device_id)
+            .bind(kind.as_str())
+            .bind(id)
+            .bind(from_ms)
+            .execute(db)
+            .await?;
+            return Ok(Recorded {
+                played: last_write.is_some_and(|(_, _, played)| played),
+                held: true,
+            });
+        }
+        ReportDecision::Record { took_over: true } => {
+            tracing::info!(
+                device_id,
+                kind = kind.as_str(),
+                id,
+                "player took over the item"
+            );
+            note_open(db, device_id, kind, id, true).await?;
+        }
+        ReportDecision::Record { took_over: false } => {}
+    }
+    let duration = duration_of(db, Some(user_id), kind, id).await?;
+    match progress_outcome(position_ms, duration) {
         ProgressOutcome::Played => {
-            mark(db, user_id, kind.as_str(), id, true, now).await?;
-            Ok(true)
+            mark(db, user_id, Some(device_id), kind.as_str(), id, true, now).await?;
+            Ok(Recorded {
+                played: true,
+                held: false,
+            })
         }
         outcome => {
             let position = match outcome {
@@ -116,49 +247,67 @@ pub async fn record_progress(
             };
             // Rewatching a played item keeps it played: only the position moves.
             sqlx::query(
-                "INSERT INTO user_item_data (user_id, item_kind, item_id, position_ms, last_played_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+                "INSERT INTO user_item_data
+                   (user_id, item_kind, item_id, position_ms, last_played_at, updated_at, updated_by_device)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)
                  ON CONFLICT (user_id, item_kind, item_id) DO UPDATE SET
                    position_ms = excluded.position_ms,
                    last_played_at = excluded.last_played_at,
-                   updated_at = excluded.updated_at",
+                   updated_at = excluded.updated_at,
+                   updated_by_device = excluded.updated_by_device",
             )
             .bind(user_id)
             .bind(kind.as_str())
             .bind(id)
             .bind(position)
             .bind(now)
+            .bind(device_id)
             .execute(db)
             .await?;
-            Ok(false)
+            Ok(Recorded {
+                played: false,
+                held: false,
+            })
         }
     }
 }
 
-async fn mark(db: &Db, user_id: i64, kind: &str, id: i64, played: bool, now: i64) -> ApiResult<()> {
+async fn mark(
+    db: &Db,
+    user_id: i64,
+    device_id: Option<i64>,
+    kind: &str,
+    id: i64,
+    played: bool,
+    now: i64,
+) -> ApiResult<()> {
     if played {
         sqlx::query(
             "INSERT INTO user_item_data
-               (user_id, item_kind, item_id, position_ms, played, play_count, last_played_at, updated_at)
-             VALUES (?1, ?2, ?3, 0, 1, 1, ?4, ?4)
+               (user_id, item_kind, item_id, position_ms, played, play_count, last_played_at, updated_at,
+                updated_by_device)
+             VALUES (?1, ?2, ?3, 0, 1, 1, ?4, ?4, ?5)
              ON CONFLICT (user_id, item_kind, item_id) DO UPDATE SET
                play_count = user_item_data.play_count + (CASE WHEN user_item_data.played = 0
                    OR user_item_data.position_ms > 0 THEN 1 ELSE 0 END),
                position_ms = 0, played = 1,
-               last_played_at = excluded.last_played_at, updated_at = excluded.updated_at",
+               last_played_at = excluded.last_played_at, updated_at = excluded.updated_at,
+               updated_by_device = excluded.updated_by_device",
         )
     } else {
         sqlx::query(
-            "INSERT INTO user_item_data (user_id, item_kind, item_id, updated_at)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO user_item_data (user_id, item_kind, item_id, updated_at, updated_by_device)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (user_id, item_kind, item_id) DO UPDATE SET
-               position_ms = 0, played = 0, updated_at = excluded.updated_at",
+               position_ms = 0, played = 0, updated_at = excluded.updated_at,
+               updated_by_device = excluded.updated_by_device",
         )
     }
     .bind(user_id)
     .bind(kind)
     .bind(id)
     .bind(now)
+    .bind(device_id)
     .execute(db)
     .await?;
     Ok(())
@@ -177,6 +326,7 @@ pub enum MarkableKind {
 pub async fn set_played(
     db: &Db,
     user_id: i64,
+    device_id: i64,
     kind: MarkableKind,
     id: i64,
     played: bool,
@@ -185,11 +335,11 @@ pub async fn set_played(
     match kind {
         MarkableKind::Movie => {
             ensure_exists(db, PlayableKind::Movie, id).await?;
-            mark(db, user_id, "movie", id, played, now).await
+            mark(db, user_id, Some(device_id), "movie", id, played, now).await
         }
         MarkableKind::Episode => {
             ensure_exists(db, PlayableKind::Episode, id).await?;
-            mark(db, user_id, "episode", id, played, now).await
+            mark(db, user_id, Some(device_id), "episode", id, played, now).await
         }
         MarkableKind::Season | MarkableKind::Series => {
             let episodes: Vec<i64> = match kind {
@@ -207,7 +357,16 @@ pub async fn set_played(
                 return Err(ApiError::NotFound);
             }
             for episode in episodes {
-                mark(db, user_id, "episode", episode, played, now).await?;
+                mark(
+                    db,
+                    user_id,
+                    Some(device_id),
+                    "episode",
+                    episode,
+                    played,
+                    now,
+                )
+                .await?;
             }
             Ok(())
         }
@@ -392,6 +551,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reports_from_a_player_opened_before_another_watch_are_held() {
+        let record = ReportDecision::Record { took_over: false };
+        // Nothing stored yet, stored before D129, or last written by this device.
+        assert_eq!(decide_report(1, None, None, 5_000), record);
+        assert_eq!(decide_report(1, Some((None, 100)), None, 5_000), record);
+        assert_eq!(
+            decide_report(1, Some((Some(1), 100)), Some((50, None)), 5_000),
+            record
+        );
+        // Another device wrote before this player opened: this one saw it.
+        assert_eq!(
+            decide_report(1, Some((Some(2), 100)), Some((100, None)), 5_000),
+            record
+        );
+        // …or after: held from where it stands, also when its opening wasn't noted.
+        assert_eq!(
+            decide_report(1, Some((Some(2), 101)), Some((100, None)), 5_000),
+            ReportDecision::Hold { from_ms: 5_000 }
+        );
+        assert_eq!(
+            decide_report(1, Some((Some(2), 101)), None, 5_000),
+            ReportDecision::Hold { from_ms: 5_000 }
+        );
+        // Played on 30 s from there, it takes over; backwards, it stays held.
+        assert_eq!(
+            decide_report(1, Some((Some(2), 101)), Some((100, Some(5_000))), 34_000),
+            ReportDecision::Hold { from_ms: 5_000 }
+        );
+        assert_eq!(
+            decide_report(1, Some((Some(2), 101)), Some((100, Some(5_000))), 35_000),
+            ReportDecision::Record { took_over: true }
+        );
+        assert_eq!(
+            decide_report(1, Some((Some(2), 101)), Some((100, Some(5_000))), 1_000),
+            ReportDecision::Hold { from_ms: 5_000 }
+        );
+    }
+
+    #[test]
     fn progress_outcomes() {
         let hour = Some(3_600_000);
         assert_eq!(progress_outcome(10_000, hour), ProgressOutcome::NotStarted);
@@ -429,7 +627,12 @@ pub struct OfflineProgress {
 
 /// Applies offline records. The most recent watch wins: a record older than what the
 /// server already has (watched elsewhere since) is ignored. Returns how many applied.
-pub async fn apply_offline(db: &Db, user_id: i64, records: &[OfflineProgress]) -> ApiResult<usize> {
+pub async fn apply_offline(
+    db: &Db,
+    user_id: i64,
+    device_id: i64,
+    records: &[OfflineProgress],
+) -> ApiResult<usize> {
     let now = now();
     let mut applied = 0;
     let mut sorted: Vec<&OfflineProgress> = records.iter().collect();
@@ -472,14 +675,16 @@ pub async fn apply_offline(db: &Db, user_id: i64, records: &[OfflineProgress]) -
         };
         sqlx::query(
             "INSERT INTO user_item_data
-               (user_id, item_kind, item_id, position_ms, played, play_count, last_played_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)
+               (user_id, item_kind, item_id, position_ms, played, play_count, last_played_at, updated_at,
+                updated_by_device)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7, ?8)
              ON CONFLICT (user_id, item_kind, item_id) DO UPDATE SET
                play_count = user_item_data.play_count + (CASE WHEN ?5 = 1 AND user_item_data.played = 0 THEN 1 ELSE 0 END),
                played = CASE WHEN ?5 = 1 THEN 1 ELSE user_item_data.played END,
                position_ms = excluded.position_ms,
                last_played_at = excluded.last_played_at,
-               updated_at = excluded.updated_at",
+               updated_at = excluded.updated_at,
+               updated_by_device = excluded.updated_by_device",
         )
         .bind(user_id)
         .bind(r.kind.as_str())
@@ -488,6 +693,7 @@ pub async fn apply_offline(db: &Db, user_id: i64, records: &[OfflineProgress]) -
         .bind(played)
         .bind(at)
         .bind(now)
+        .bind(device_id)
         .execute(db)
         .await?;
         applied += 1;
