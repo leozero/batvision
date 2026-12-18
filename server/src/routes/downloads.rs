@@ -184,7 +184,8 @@ pub async fn progress_batch(
             "send at most 1000 records at once",
         ));
     }
-    let applied = userdata::apply_offline(&state.db, current.user.id, &records).await?;
+    let applied =
+        userdata::apply_offline(&state.db, current.user.id, current.device_id, &records).await?;
     Ok(Json(BatchResult { applied }))
 }
 
