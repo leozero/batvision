@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # ---- Web client -------------------------------------------------------------
-FROM node:24-slim AS web
+FROM node:25-slim AS web
 WORKDIR /src
 RUN npm install -g pnpm@12.18.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
