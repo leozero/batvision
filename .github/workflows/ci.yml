@@ -245,7 +245,7 @@ jobs:
       - name: Sync engine unit tests (Swift, D91)
         working-directory: apps/mobile/modules/batvision-sync/ios
         run: swift test
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: ~/Library/Caches/ccache
           key: ios-ccache-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
@@ -275,7 +275,7 @@ jobs:
       # Saved from main only (pull requests restore main's): one ~3 GB entry per commit
       # of every branch would fill the repository's cache quota and evict the others.
       - if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/Library/Caches/ccache
           key: ios-ccache-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
