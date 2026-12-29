@@ -224,6 +224,10 @@ pub async fn start(
 ) -> ApiResult<Json<PlaybackInfo>> {
     let user = &current.user;
     let file = load_media_file(&state, user.id, req.kind, req.id, req.media_file_id).await?;
+    // Opened from the item (resume, or start over) reads the latest state; a given time
+    // is the same player restarting (D129).
+    let fresh = matches!(req.start_ms, None | Some(0));
+    userdata::note_open(&state.db, current.device_id, req.kind, req.id, fresh).await?;
     let info = &file.info;
 
     let external: Vec<(ExternalSubtitle, Option<String>)> = sqlx::query_as::<_, (i64, Option<String>, bool, bool, String)>(

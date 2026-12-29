@@ -112,6 +112,58 @@ impl Fixture {
         body
     }
 
+    /// Opens a movie's player on the device of `token`, at `start_ms` (a restart) or not.
+    async fn open_as(&self, token: &str, id: i64, start_ms: Option<i64>) {
+        let mut body = json!({ "kind": "movie", "id": id, "capabilities": browser_caps() });
+        if let Some(start) = start_ms {
+            body["start_ms"] = json!(start);
+        }
+        let (status, info) = self.app.post("/api/playback", Some(token), body).await;
+        assert_eq!(status, StatusCode::OK, "{info}");
+    }
+
+    /// Reports a movie's position from the device of `token`: (played, held).
+    async fn report_as(&self, token: &str, id: i64, position_ms: i64) -> (bool, bool) {
+        let (status, body) = self
+            .app
+            .post(
+                "/api/progress",
+                Some(token),
+                json!({ "kind": "movie", "id": id, "position_ms": position_ms }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        (
+            body["played"].as_bool().unwrap(),
+            body["held"].as_bool().unwrap(),
+        )
+    }
+
+    /// A movie's (position, played) for the user of `token`.
+    async fn state_as(&self, token: &str, id: i64) -> (i64, bool) {
+        let (_, movie) = self
+            .app
+            .get(&format!("/api/movies/{id}"), Some(token))
+            .await;
+        (
+            movie["position_ms"].as_i64().unwrap(),
+            movie["played"].as_bool().unwrap(),
+        )
+    }
+
+    /// Moves every open and every stored state ten seconds back (times are in seconds).
+    async fn ten_seconds_earlier(&self) {
+        for query in [
+            "UPDATE playback_opens SET opened_at = opened_at - 10",
+            "UPDATE user_item_data SET updated_at = updated_at - 10",
+        ] {
+            sqlx::query(query)
+                .execute(&self.app.state.db)
+                .await
+                .unwrap();
+        }
+    }
+
     /// Pretends every file lasts an hour (fake files can't be probed).
     async fn set_durations(&self) {
         sqlx::query("UPDATE media_files SET duration_ms = 3600000")
@@ -365,6 +417,50 @@ async fn progress_is_per_user() {
     let alice = f.app.create_user(&f.admin, "alice").await;
     let (_, movie) = f.app.get(&format!("/api/movies/{id}"), Some(&alice)).await;
     assert_eq!(movie["position_ms"], 0);
+}
+
+/// A player left open on a tablet doesn't undo a watch made since on the TV, until it is
+/// really watched again (D129).
+#[tokio::test]
+async fn a_player_left_open_does_not_overwrite_a_newer_watch() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let f = fixture().await;
+    make_video(f.media.path(), "Films/Clip (2020)/Clip.mp4", "aac");
+    f.library("movies", "Films").await;
+    f.set_durations().await;
+    let id = f.get("/api/movies").await["items"][0]["id"]
+        .as_i64()
+        .unwrap();
+    let tablet = f.app.create_user(&f.admin, "leo").await;
+    let tv = f.app.login_token("leo").await;
+
+    // The tablet watches 20 minutes, then is left open.
+    f.open_as(&tablet, id, None).await;
+    assert_eq!(f.report_as(&tablet, id, 1_200_000).await, (false, false));
+    f.ten_seconds_earlier().await;
+    // The TV takes over and finishes the movie.
+    f.open_as(&tv, id, None).await;
+    assert_eq!(f.report_as(&tv, id, 3_300_000).await, (true, false));
+    assert_eq!(f.state_as(&tablet, id).await, (0, true));
+
+    // The tablet wakes up: its reports, a restart of its player included, change nothing.
+    assert_eq!(f.report_as(&tablet, id, 1_200_000).await, (true, true));
+    f.open_as(&tablet, id, Some(1_200_000)).await;
+    assert_eq!(f.report_as(&tablet, id, 1_215_000).await, (true, true));
+    assert_eq!(f.state_as(&tablet, id).await, (0, true));
+
+    // Watched on for 30 s, the tablet takes over: the latest watch wins.
+    assert_eq!(f.report_as(&tablet, id, 1_230_000).await, (false, false));
+    assert_eq!(f.state_as(&tablet, id).await, (1_230_000, true));
+    assert_eq!(f.report_as(&tablet, id, 1_240_000).await, (false, false));
+
+    // Opened again from the movie, the TV reads that state and records at once.
+    f.ten_seconds_earlier().await;
+    f.open_as(&tv, id, None).await;
+    assert_eq!(f.report_as(&tv, id, 1_300_000).await, (false, false));
+    assert_eq!(f.state_as(&tv, id).await, (1_300_000, true));
 }
 
 #[tokio::test]
