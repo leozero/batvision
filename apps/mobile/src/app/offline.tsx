@@ -11,11 +11,13 @@ import { ui } from "../lib/scale";
 import { type SyncItem, useSyncState } from "../lib/sync";
 import { IS_TV } from "../lib/tv";
 
-const watch = (item: SyncItem) =>
-  router.push({
-    pathname: "/watch/[kind]/[id]",
-    params: { kind: item.kind, id: String(item.id), offline: "1" },
-  });
+const play = (item: SyncItem) =>
+  item.kind === "book"
+    ? router.push(`/read/${item.id}`)
+    : router.push({
+        pathname: "/watch/[kind]/[id]",
+        params: { kind: item.kind, id: String(item.id), offline: "1" },
+      });
 
 /** The server can't be reached: what's on this phone, playable as is (D72). */
 export default function Offline() {
@@ -64,7 +66,7 @@ export default function Offline() {
             title={IS_TV ? t("tv.offlineEmpty") : t("mobile.offlineEmpty")}
           />
         ) : null}
-        <LocalLibrary items={done} testPrefix="offline" onPlay={watch} />
+        <LocalLibrary items={done} testPrefix="offline" onPlay={play} />
         {state.items.some((i) => i.status !== "done") ? (
           <Muted>{t("downloads.nothingExpected")}</Muted>
         ) : null}

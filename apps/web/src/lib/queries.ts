@@ -118,6 +118,61 @@ export const episodeQuery = (id: number) =>
     queryFn: () => call(api.GET("/api/episodes/{id}", { params: { path: { id } } })),
   });
 
+/** What each library holds: the books page only shows once there are some. */
+export const libraryKindsQuery = queryOptions({
+  queryKey: ["libraries"],
+  queryFn: () => call(api.GET("/api/libraries")),
+  staleTime: 5 * 60_000,
+});
+
+export const booksQuery = (
+  sort: "added" | "title",
+  order: SortDirection,
+  filter: WatchedFilter = "all",
+) =>
+  infiniteQueryOptions({
+    queryKey: ["books", sort, order, filter],
+    queryFn: ({ pageParam }) =>
+      call(
+        api.GET("/api/books", {
+          params: {
+            query: { sort, order, read: watchedParam(filter), limit: PAGE, offset: pageParam },
+          },
+        }),
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((n, p) => n + p.items.length, 0);
+      return loaded < last.total ? loaded : undefined;
+    },
+  });
+
+export const bookSeriesQuery = (id: number) =>
+  queryOptions({
+    queryKey: ["book-series", id],
+    queryFn: () => call(api.GET("/api/books/series/{id}", { params: { path: { id } } })),
+  });
+
+export const bookQuery = (id: number) =>
+  queryOptions({
+    queryKey: ["book", id],
+    queryFn: () => call(api.GET("/api/books/{id}", { params: { path: { id } } })),
+  });
+
+/**
+ * A book opened in the reader. Asked again each time it opens (the position may have moved
+ * on another device), never while it's open: the pages would load again.
+ */
+export const openBookQuery = (id: number) =>
+  queryOptions({
+    queryKey: ["open-book", id],
+    queryFn: () => call(api.GET("/api/books/{id}/open", { params: { path: { id } } })),
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+
 export const searchQuery = (q: string) =>
   queryOptions({
     queryKey: ["search", q],
@@ -179,6 +234,29 @@ export function useSetPlayed() {
   });
 }
 
+/** Marks a book, or every book of a series, as (un)read. */
+export function useSetRead() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { kind: "book" | "series"; id: number; read: boolean }) => {
+      const init = { params: { path: { id: v.id } }, body: { read: v.read } };
+      return call<unknown>(
+        v.kind === "book"
+          ? api.PUT("/api/books/{id}/read", init)
+          : api.PUT("/api/books/series/{id}/read", init),
+      );
+    },
+    onSuccess: () => invalidateBooks(qc),
+  });
+}
+
+/** What shows a book's progress. */
+export function invalidateBooks(qc: ReturnType<typeof useQueryClient>) {
+  for (const key of ["books", "book", "book-series", "home", "search"]) {
+    qc.invalidateQueries({ queryKey: [key] });
+  }
+}
+
 export function invalidateLibrary(qc: ReturnType<typeof useQueryClient>) {
   // The watchlist and downloads too: a watched movie leaves both.
   for (const key of [
@@ -193,6 +271,10 @@ export function invalidateLibrary(qc: ReturnType<typeof useQueryClient>) {
     "watchlist",
     "search",
     "downloads",
+    "libraries",
+    "books",
+    "book",
+    "book-series",
   ]) {
     qc.invalidateQueries({ queryKey: [key] });
   }

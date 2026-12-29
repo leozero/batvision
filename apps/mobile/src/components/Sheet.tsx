@@ -26,7 +26,14 @@ export function Sheet({
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal
+      visible={open}
+      transparent
+      animationType="slide"
+      onRequestClose={onClose}
+      // Portrait only by default on an iPhone: it would turn a screen held sideways.
+      supportedOrientations={["portrait", "landscape"]}
+    >
       <View className="flex-1 justify-end">
         <Pressable
           accessibilityRole="button"

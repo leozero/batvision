@@ -25,6 +25,8 @@ pub enum Grant {
     /// resumed with an old link must not continue with another file's bytes.
     /// The timeline thumbnails of media file `t` (D99).
     Trickplay { t: i64 },
+    /// Book `b`, as its file was at date `m`: its pages, files and cover (D130).
+    Book { b: i64, m: i64 },
     Variant {
         v: i64,
         f: i64,

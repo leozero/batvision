@@ -62,6 +62,11 @@ export async function call<T>(promise: Promise<Result<T>>): Promise<T> {
   throw new ApiError(response.status, body.code ?? "unknown", body.message ?? response.statusText);
 }
 
+/** An address the server gave (a cover, a book's page), made whole. */
+export function serverUrl(path: string): string {
+  return path.startsWith("/") ? `${session().server ?? ""}${path}` : path;
+}
+
 /** A TMDB image, served (and cached) by the server without authentication. */
 export function imageUrl(
   path: string | null | undefined,

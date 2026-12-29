@@ -7,9 +7,10 @@ import { FlatList, Text, View } from "react-native";
 import { Pressable } from "../components/Pressable";
 import { COLORS, EmptyState, Input, Poster, Screen } from "../components/ui";
 import { imageUrl } from "../lib/api";
-import { searchQuery } from "../lib/queries";
+import { shelfCard } from "../lib/books";
+import { librariesQuery, searchQuery } from "../lib/queries";
 import { ui } from "../lib/scale";
-import { TV_EDGE, tvTail } from "../lib/tv";
+import { IS_TV, TV_EDGE, tvTail } from "../lib/tv";
 
 /** Over the tabs (a tab of its own reset the tabs to Home on Android). */
 export default function SearchScreen() {
@@ -21,21 +22,28 @@ export default function SearchScreen() {
     return () => clearTimeout(timer);
   }, [text]);
   const results = useQuery(searchQuery(q));
+  const libraries = useQuery({ ...librariesQuery, enabled: !IS_TV });
+  const hasBooks = !!libraries.data?.some((l) => l.kind === "books");
   const items = [
     ...(results.data?.movies ?? []).map((m) => ({
       key: `m${m.id}`,
       href: `/movie/${m.id}`,
       title: m.title,
-      year: m.year,
-      poster: m.poster_path,
+      line: m.year,
+      poster: imageUrl(m.poster_path, "w185"),
     })),
     ...(results.data?.series ?? []).map((s) => ({
       key: `s${s.id}`,
       href: `/series/${s.id}`,
       title: s.title,
-      year: s.year,
-      poster: s.poster_path,
+      line: s.year,
+      poster: imageUrl(s.poster_path, "w185"),
     })),
+    // A TV doesn't show books (D131).
+    ...(IS_TV ? [] : (results.data?.books ?? [])).map((b) => {
+      const { subtitle, ...card } = shelfCard(t, b);
+      return { ...card, line: subtitle };
+    }),
   ];
   return (
     <Screen>
@@ -57,7 +65,7 @@ export default function SearchScreen() {
           testID="search"
           value={text}
           onChangeText={setText}
-          placeholder={t("search.placeholder")}
+          placeholder={t(hasBooks ? "search.placeholderBooks" : "search.placeholder")}
           autoFocus
           returnKeyType="search"
         />
@@ -75,12 +83,12 @@ export default function SearchScreen() {
         renderItem={({ item }) => (
           <Link href={item.href as never} asChild>
             <Pressable className="flex-row items-center gap-3 rounded-xl bg-surface p-2 active:opacity-70">
-              <Poster uri={imageUrl(item.poster, "w185")} className="w-12" />
+              <Poster uri={item.poster} className="w-12" />
               <View className="flex-1">
                 <Text numberOfLines={1} className="font-medium text-fg">
                   {item.title}
                 </Text>
-                {item.year ? <Text className="text-xs text-faint">{item.year}</Text> : null}
+                {item.line ? <Text className="text-xs text-faint">{item.line}</Text> : null}
               </View>
             </Pressable>
           </Link>

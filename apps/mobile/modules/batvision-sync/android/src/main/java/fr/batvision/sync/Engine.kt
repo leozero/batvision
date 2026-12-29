@@ -242,6 +242,7 @@ class Engine private constructor(private val context: Context) {
         when (action) {
           is Action.Request -> api.request(action.kind, action.id)
           is Action.Confirm -> api.confirm(action.variantId)
+          is Action.ConfirmBook -> api.confirmBook(action.id, action.contentId)
           is Action.Download -> {}
         }
       } catch (e: HttpError) {
@@ -256,16 +257,27 @@ class Engine private constructor(private val context: Context) {
 
   /** Watched elsewhere since: bring the server's positions to the local copies. */
   private fun refreshPositions(api: Api) {
-    val pending = store.pendingProgress()
     for (item in library.all().filter { it.complete }) {
-      if (pending.any { it.kind == item.kind && it.id == item.id }) continue
       try {
-        val d = api.detail(item.kind, item.id)
-        library.put(item.copy(positionMs = d.optLong("position_ms"), played = d.optBoolean("played"), positionAt = now()))
+        refreshPosition(api, item.key)
       } catch (e: HttpError) {
         // Gone from the server: the plan drops it.
       }
     }
+  }
+
+  private fun refreshPosition(api: Api, key: String) {
+    fun waiting(item: StoredItem) = store.pendingProgress().any { it.kind == item.kind && it.id == item.id }
+    val item = library.get(key)?.takeIf { !waiting(it) } ?: return
+    val d = api.detail(item.kind, item.id)
+    // Watched or read here while the server answered: that's the latest.
+    if (waiting(item) || library.get(key) != item) return
+    library.put(
+      if (item.kind == "book") item.copy(
+        section = d.optInt("section"), sectionProgress = d.optDouble("section_progress", 0.0),
+        played = d.optBoolean("read"), rightToLeft = d.optBoolean("right_to_left"), positionAt = now(),
+      ) else item.copy(positionMs = d.optLong("position_ms"), played = d.optBoolean("played"), positionAt = now()),
+    )
   }
 
   private suspend fun downloadAll(api: Api, onDownload: suspend (Current?) -> Unit) {
@@ -333,9 +345,16 @@ class Engine private constructor(private val context: Context) {
     onDownload(current)
     emit()
 
+    // Asked before the file: a book that can't be kept says so before it's downloaded.
+    val book = if (entry.kind == "book") api.offlineBook(entry.id) else null
+    if (book != null && book.getString("content_id") != entry.contentId) {
+      throw IOException("the book was replaced on the server: the next sync has the new one")
+    }
+
     // The phone keeps room for itself (photos, system updates): no download fills it up.
     if (total != null) {
-      val needed = total - offset + DISK_RESERVE_BYTES
+      // A book is unpacked next to its file, which then goes.
+      val needed = total - offset + (if (book != null) total else 0) + DISK_RESERVE_BYTES
       if (dir.usableSpace in 1 until needed) {
         throw IOException("Not enough free space (${(needed + 999_999_999) / 1_000_000_000} GB needed)")
       }
@@ -393,6 +412,8 @@ class Engine private constructor(private val context: Context) {
       }
     }
 
+    if (book != null) return finishBook(api, entry, stored, book, dir)
+
     // Subtitles are small: always downloaded whole.
     val subtitles = entry.subtitles.mapIndexed { i, sub ->
       val file = "sub-$i.vtt"
@@ -404,13 +425,7 @@ class Engine private constructor(private val context: Context) {
     val detail = runCatching { api.detail(entry.kind, entry.id) }.getOrNull()
     val meta = detail?.let { fetchMeta(api, entry, it, dir) } ?: stored.meta
 
-    // Only a file of the announced size becomes the video: a shorter one (a connection
-    // that ended cleanly too early) resumes, a longer one starts over.
-    val received = partial.length()
-    if (total != null && received != total) {
-      if (received > total) partial.delete()
-      throw IOException("downloaded $received bytes of $total")
-    }
+    checkSize(partial, total)
     val video = File(dir, VIDEO)
     if (!partial.renameTo(video)) throw IOException("could not move the download into place")
     library.put(
@@ -424,14 +439,57 @@ class Engine private constructor(private val context: Context) {
     entry.variantId?.let { runCatching { api.confirm(it) } }
   }
 
+  /** Only a file of the announced size is whole: a shorter one (a connection that ended
+   * cleanly too early) resumes, a longer one starts over. */
+  private fun checkSize(partial: File, total: Long?) {
+    val received = partial.length()
+    if (total != null && received != total) {
+      if (received > total) partial.delete()
+      throw IOException("downloaded $received bytes of $total")
+    }
+  }
+
+  /** Unpacks a downloaded book (D132): stopped at any point, it starts again from its file. */
+  private suspend fun finishBook(api: Api, entry: PlanEntry, stored: StoredItem, book: JSONObject, dir: File) {
+    val partial = File(dir, PARTIAL)
+    checkSize(partial, entry.sizeBytes)
+    val cover = entry.posterPath?.let { api.bytes(it) }?.let { bytes ->
+      "poster.jpg".also { File(dir, it).writeBytes(bytes) }
+    }
+    val job = currentCoroutineContext()
+    BookFiles.unpack(partial, BookFiles.parse(book.getJSONArray("files")), File(dir, BOOK_CONTENT)) {
+      job.ensureActive()
+      if (entry.key in cancelled) throw StopDownload(null)
+    }
+    File(dir, BOOK).writeText(book.toString())
+    val open = book.getJSONObject("open")
+    library.put(
+      stored.copy(
+        // The size of its file, as the server counts it, not that of what was in it.
+        complete = true, sizeBytes = partial.length(), meta = stored.meta.copy(poster = cover),
+        section = open.optInt("section"), sectionProgress = open.optDouble("section_progress", 0.0),
+        played = open.getJSONObject("book").optBoolean("read"), rightToLeft = open.optBoolean("right_to_left"),
+        positionAt = now(), downloadedAt = now(),
+      ),
+    )
+    partial.delete()
+    failed.remove(entry.key)
+    runCatching { api.confirmBook(entry.id, stored.contentId.orEmpty()) }
+  }
+
   private fun displayTitle(entry: PlanEntry) =
     if (entry.kind == "episode" && entry.seasonNumber != null && entry.episodeNumber != null)
       "${entry.title} · S%02dE%02d".format(entry.seasonNumber, entry.episodeNumber)
+    else if (entry.number != null) "${entry.title} · ${volume(entry.number)}"
     else entry.title
+
+  /** 2, 2.5… */
+  private fun volume(number: Double) = if (number % 1.0 == 0.0) number.toLong().toString() else number.toString()
 
   private fun metaFromPlan(entry: PlanEntry) = StoredMeta(
     title = entry.title, episodeTitle = entry.episodeTitle, seriesId = entry.seriesId,
     seasonNumber = entry.seasonNumber, episodeNumber = entry.episodeNumber, durationMs = entry.durationMs,
+    number = entry.number,
   )
 
   private fun fetchMeta(api: Api, entry: PlanEntry, d: JSONObject, dir: File): StoredMeta {
@@ -499,6 +557,24 @@ class Engine private constructor(private val context: Context) {
     }
     store.addProgress(PendingProgress(kind, id, positionMs, played, now()))
     Log.i(TAG, "progress $kind $id at ${positionMs / 1000} s kept until sent")
+    flushSoon()
+  }
+
+  /** Where the reader is in a downloaded book (D132); `finished`: its last page was reached. */
+  fun reportBook(id: Long, section: Int, sectionProgress: Double, finished: Boolean) {
+    library.get(itemKey("book", id))?.let {
+      if (it.complete) playing.touch(it.key)
+      // Finished, it opens at the start next time, as on the server.
+      library.put(it.copy(
+        section = if (finished) 0 else section, sectionProgress = if (finished) 0.0 else sectionProgress,
+        played = it.played || finished, positionAt = now(),
+      ))
+    }
+    store.addProgress(PendingProgress("book", id, 0, finished, now(), section, sectionProgress))
+    flushSoon()
+  }
+
+  private fun flushSoon() {
     if (flushJob?.isActive == true) return
     flushJob = scope.launch {
       delay(5_000)
@@ -538,6 +614,30 @@ class Engine private constructor(private val context: Context) {
     )
   }
 
+  /** A downloaded book: what the server said of it, where its files are, and the position. */
+  fun localBook(id: Long): Map<String, Any?>? {
+    val item = library.get(itemKey("book", id))?.takeIf { it.complete } ?: return null
+    playing.touch(item.key)
+    val dir = library.dir(item.key)
+    val book = runCatching { File(dir, BOOK).readText() }.getOrNull() ?: return null
+    return mapOf(
+      "book" to book,
+      "folder" to File(dir, BOOK_CONTENT).toURI().toString(),
+      "section" to item.section,
+      "sectionProgress" to item.sectionProgress,
+      "rightToLeft" to item.rightToLeft,
+      "read" to item.played,
+    )
+  }
+
+  /** Read on another screen since the last sync: brings its position before it's opened. */
+  suspend fun refreshBook(id: Long) = withContext(Dispatchers.IO) {
+    if (!signedIn) return@withContext
+    val api = api()
+    flushProgress(api)
+    refreshPosition(api, itemKey("book", id))
+  }
+
   private fun nextLocalEpisode(item: StoredItem): Long? {
     val seriesId = item.meta.seriesId ?: return null
     if (item.kind != "episode") return null
@@ -574,6 +674,7 @@ class Engine private constructor(private val context: Context) {
     "title" to m.title, "episodeTitle" to m.episodeTitle, "seriesId" to m.seriesId,
     "seasonNumber" to m.seasonNumber, "episodeNumber" to m.episodeNumber, "year" to m.year,
     "overview" to m.overview, "poster" to null, "backdrop" to null, "still" to null, "durationMs" to m.durationMs,
+    "number" to m.number,
   )
 
   fun state(): Map<String, Any?> {
@@ -635,10 +736,12 @@ class Engine private constructor(private val context: Context) {
       "meta" to (if (stored != null) metaMap(stored) else metaMap(StoredMeta(
         title = entry?.title.orEmpty(), episodeTitle = entry?.episodeTitle, seriesId = entry?.seriesId,
         seasonNumber = entry?.seasonNumber, episodeNumber = entry?.episodeNumber, durationMs = entry?.durationMs,
+        number = entry?.number,
       ))).let { meta ->
         // The local picture once downloaded, the server's until then (in progress too).
         if (meta["poster"] == null && posterPath != null && server != null) {
-          meta + ("poster" to "$server/api/images/w342$posterPath")
+          // A book's cover comes from the library (D132).
+          meta + ("poster" to if (entry.kind == "book") "$server$posterPath" else "$server/api/images/w342$posterPath")
         } else meta
       },
     )

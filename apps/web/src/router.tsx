@@ -13,6 +13,7 @@ import { AppLayout } from "./components/Layout";
 import { desktop, hasServer, isUnreachable } from "./lib/desktop";
 import { meQuery, setupQuery } from "./lib/queries";
 import { InvitePage, LoginPage, SetupPage } from "./pages/AuthPages";
+import { BookPage, BookSeriesPage, BooksPage } from "./pages/BooksPages";
 import { MoviesPage, SeriesListPage } from "./pages/BrowsePages";
 import { ConnectPage, OfflinePage } from "./pages/DesktopPages";
 import { DownloadsPage } from "./pages/DownloadsPage";
@@ -27,6 +28,7 @@ import { WatchlistPage } from "./pages/WatchlistPage";
 // Loaded when first opened: hls.js, the admin pages and the QR code library are most of
 // the bundle, and most visits never need them.
 const PlayerPage = lazyRouteComponent(() => import("./player/PlayerPage"), "PlayerPage");
+const ReaderPage = lazyRouteComponent(() => import("./reader/ReaderPage"), "ReaderPage");
 const AdminPage = lazyRouteComponent(() => import("./pages/admin/AdminPage"), "AdminPage");
 const AccountPage = lazyRouteComponent(() => import("./pages/account/AccountPage"), "AccountPage");
 
@@ -161,6 +163,21 @@ const saga = createRoute({
   path: "/sagas/$id",
   component: SagaPage,
 });
+const books = createRoute({
+  getParentRoute: () => shell,
+  path: "/books",
+  component: BooksPage,
+});
+const bookSeries = createRoute({
+  getParentRoute: () => shell,
+  path: "/books/series/$id",
+  component: BookSeriesPage,
+});
+const book = createRoute({
+  getParentRoute: () => shell,
+  path: "/books/$id",
+  component: BookPage,
+});
 const search = createRoute({
   getParentRoute: () => shell,
   path: "/search",
@@ -210,6 +227,15 @@ const watch = createRoute({
   remountDeps: ({ params }) => params,
 });
 
+/** The reader takes the whole screen too. */
+const read = createRoute({
+  getParentRoute: () => app,
+  path: "/read/$id",
+  component: ReaderPage,
+  // A new reader per book: the next volume starts at its own position.
+  remountDeps: ({ params }) => params,
+});
+
 const routeTree = root.addChildren([
   connect,
   offline,
@@ -224,6 +250,9 @@ const routeTree = root.addChildren([
       series,
       sagas,
       saga,
+      books,
+      bookSeries,
+      book,
       search,
       watchlist,
       downloads,
@@ -231,6 +260,7 @@ const routeTree = root.addChildren([
       admin,
     ]),
     watch,
+    read,
   ]),
 ]);
 

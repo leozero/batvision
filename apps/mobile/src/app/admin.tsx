@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import {
   ArrowLeft,
+  BookOpen,
   Cpu,
   Film,
   KeyRound,
@@ -28,7 +29,8 @@ import {
   ProgressBar,
   Screen,
 } from "../components/ui";
-import { ApiError, api, call } from "../lib/api";
+import { api, call } from "../lib/api";
+import { useErrorText } from "../lib/errors";
 import { meQuery } from "../lib/queries";
 import { ui } from "../lib/scale";
 import { session } from "../lib/session";
@@ -92,16 +94,6 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
   );
 }
 
-function useErrorText() {
-  const { t } = useTranslation();
-  return (e: unknown) =>
-    e instanceof ApiError
-      ? t(`errors.${e.code}`, { defaultValue: e.message })
-      : e
-        ? t("errors.network")
-        : null;
-}
-
 function Libraries() {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -126,7 +118,7 @@ function Libraries() {
         <Text className="text-muted">{t("admin.noLibraries")}</Text>
       ) : null}
       {libraries.data?.map((lib) => {
-        const Icon = lib.kind === "movies" ? Film : Tv;
+        const Icon = lib.kind === "movies" ? Film : lib.kind === "books" ? BookOpen : Tv;
         const running = scans.data?.some((s) => s.library_id === lib.id && s.running);
         return (
           <View key={lib.id} className="flex-row items-center gap-3">

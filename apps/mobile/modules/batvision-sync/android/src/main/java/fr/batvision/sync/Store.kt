@@ -13,7 +13,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** An offline progress record, as `POST /api/progress/batch` takes it. */
-data class PendingProgress(val kind: String, val id: Long, val positionMs: Long, val played: Boolean, val at: Long)
+data class PendingProgress(
+  val kind: String,
+  val id: Long,
+  val positionMs: Long,
+  val played: Boolean,
+  val at: Long,
+  /** Books (D132): the page or document, and how far in it. */
+  val section: Int = 0,
+  val sectionProgress: Double = 0.0,
+)
 
 /**
  * What the engine keeps between runs: the server and its device token (encrypted with
@@ -73,16 +82,13 @@ class Store(context: Context) {
   fun pendingProgress(): List<PendingProgress> {
     val array = JSONArray(prefs.getString("pendingProgress", "[]"))
     return (0 until array.length()).map { array.getJSONObject(it) }.map {
-      PendingProgress(it.getString("kind"), it.getLong("id"), it.getLong("position_ms"), it.getBoolean("played"), it.getLong("at"))
+      PendingProgress(it.getString("kind"), it.getLong("id"), it.getLong("position_ms"), it.getBoolean("played"), it.getLong("at"),
+        it.optInt("section"), it.optDouble("section_progress", 0.0))
     }
   }
 
-  /** Keeps only the latest record per item. */
   @Synchronized
-  fun addProgress(p: PendingProgress) {
-    val list = pendingProgress().filterNot { it.kind == p.kind && it.id == p.id } + p
-    savePending(list)
-  }
+  fun addProgress(p: PendingProgress) = savePending(merge(pendingProgress(), p))
 
   @Synchronized
   fun removeProgress(sent: List<PendingProgress>) {
@@ -129,7 +135,15 @@ class Store(context: Context) {
   companion object {
     private const val KEY_ALIAS = "batvision.token"
 
+    /**
+     * Keeps only the latest record per item; and, for a book, the one that finished it:
+     * opened again since, it would no longer count as read.
+     */
+    fun merge(list: List<PendingProgress>, p: PendingProgress): List<PendingProgress> =
+      list.filterNot { it.kind == p.kind && it.id == p.id && !(p.kind == "book" && it.played && !p.played) } + p
+
     fun progressJson(p: PendingProgress): JSONObject = JSONObject()
       .put("kind", p.kind).put("id", p.id).put("position_ms", p.positionMs).put("played", p.played).put("at", p.at)
+      .apply { if (p.kind == "book") put("section", p.section).put("section_progress", p.sectionProgress) }
   }
 }

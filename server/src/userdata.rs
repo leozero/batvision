@@ -6,7 +6,7 @@ use utoipa::ToSchema;
 use crate::{
     db::{Db, now},
     error::{ApiError, ApiResult},
-    library::versions,
+    library::{books, versions},
 };
 
 /// Below this, a stopped item isn't worth resuming (trailer, accidental click).
@@ -29,6 +29,35 @@ impl PlayableKind {
         match self {
             Self::Movie => "movie",
             Self::Episode => "episode",
+        }
+    }
+}
+
+/// What a device can keep: what plays, and books (D132).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "TEXT", rename_all = "lowercase")]
+pub enum DownloadKind {
+    Movie,
+    Episode,
+    Book,
+}
+
+impl DownloadKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Movie => "movie",
+            Self::Episode => "episode",
+            Self::Book => "book",
+        }
+    }
+
+    /// `None` for a book.
+    pub fn playable(self) -> Option<PlayableKind> {
+        match self {
+            Self::Movie => Some(PlayableKind::Movie),
+            Self::Episode => Some(PlayableKind::Episode),
+            Self::Book => None,
         }
     }
 }
@@ -617,10 +646,18 @@ mod tests {
 /// One progress record made offline, uploaded when the device is back online.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct OfflineProgress {
-    pub kind: PlayableKind,
+    pub kind: DownloadKind,
     pub id: i64,
+    /// Films and episodes.
+    #[serde(default)]
     pub position_ms: i64,
+    /// Watched, or read, to the end.
     pub played: bool,
+    /// Books: the page or document, and how far in it, as in `BookProgressRequest`.
+    #[serde(default)]
+    pub section: usize,
+    #[serde(default)]
+    pub section_progress: f64,
     /// When it happened on the device, Unix seconds.
     pub at: i64,
 }
@@ -640,7 +677,13 @@ pub async fn apply_offline(
     for r in sorted {
         // A clock in the future must not lock the item forever.
         let at = r.at.min(now);
-        let exists: bool = match r.kind {
+        let Some(kind) = r.kind.playable() else {
+            if books::apply_offline(db, user_id, r, at).await? {
+                applied += 1;
+            }
+            continue;
+        };
+        let exists: bool = match kind {
             PlayableKind::Movie => {
                 sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM movies WHERE id = ?)")
             }
@@ -666,7 +709,7 @@ pub async fn apply_offline(
             continue;
         }
         // Played offline: a downloaded copy, made from the default version.
-        let duration = duration_of(db, None, r.kind, r.id).await?;
+        let duration = duration_of(db, None, kind, r.id).await?;
         let played =
             r.played || progress_outcome(r.position_ms, duration) == ProgressOutcome::Played;
         let position = match progress_outcome(r.position_ms.max(0), duration) {

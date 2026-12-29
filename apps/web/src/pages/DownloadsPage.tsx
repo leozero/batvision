@@ -1,5 +1,7 @@
+import { volumeLabel } from "@batvision/core/books";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  BookOpen,
   CheckCircle2,
   Clock,
   Download,
@@ -226,6 +228,11 @@ function DeviceCard({ device, index }: { device: Schemas["DeviceDownloads"]; ind
       return qc.invalidateQueries({ queryKey: downloadsQuery.queryKey });
     },
   });
+  const removeVolumes = useMutation({
+    mutationFn: (id: number) =>
+      call(api.DELETE("/api/downloads/book-subscriptions/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: downloadsQuery.queryKey }),
+  });
   const removeManual = useMutation({
     mutationFn: (id: number) =>
       call(api.DELETE("/api/downloads/manual/{id}", { params: { path: { id } } })),
@@ -259,7 +266,7 @@ function DeviceCard({ device, index }: { device: Schemas["DeviceDownloads"]; ind
 
       <SettingsForm device={device} />
 
-      {device.subscriptions.length > 0 || device.manual.length > 0 ? (
+      {device.subscriptions.length + device.book_subscriptions.length + device.manual.length > 0 ? (
         <div className="mt-6">
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-faint">
             {t("downloads.requests")}
@@ -290,10 +297,37 @@ function DeviceCard({ device, index }: { device: Schemas["DeviceDownloads"]; ind
                 </Button>
               </li>
             ))}
+            {device.book_subscriptions.map((s) => (
+              <li key={`b${s.id}`} className="flex items-center gap-3 py-2.5 text-sm">
+                <BookOpen className="size-4 text-muted" />
+                <span className="flex-1">
+                  <span className="font-medium">{s.series_title}</span>{" "}
+                  <span className="text-muted">
+                    ·{" "}
+                    {s.count == null
+                      ? t("downloads.allNextVolumes")
+                      : t("downloads.nextVolumes", { count: s.count })}
+                  </span>
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => removeVolumes.mutate(s.id)}
+                  aria-label={t("downloads.remove")}
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+              </li>
+            ))}
             {device.manual.map((m) => (
               <li key={`m${m.id}`} className="flex items-center gap-3 py-2.5 text-sm">
                 <Download className="size-4 text-muted" />
-                <span className="flex-1 font-medium">{m.title}</span>
+                <span className="flex-1 font-medium">
+                  {m.title}
+                  {m.number != null ? (
+                    <span className="font-normal text-muted"> · {volumeLabel(t, m.number)}</span>
+                  ) : null}
+                </span>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -322,7 +356,12 @@ function DeviceCard({ device, index }: { device: Schemas["DeviceDownloads"]; ind
                 className="flex items-center gap-3 rounded-xl bg-surface-2/60 p-2"
               >
                 <Img
-                  src={imageUrl(item.poster_path, "w185")}
+                  src={
+                    // A book's cover comes from the library (D132).
+                    item.kind === "book"
+                      ? (item.poster_path ?? undefined)
+                      : imageUrl(item.poster_path, "w185")
+                  }
                   alt=""
                   className="h-14 w-10 shrink-0 rounded-md object-cover"
                 />
@@ -335,13 +374,22 @@ function DeviceCard({ device, index }: { device: Schemas["DeviceDownloads"]; ind
                         · {episodeCode(item.season_number, item.episode_number)}
                       </span>
                     ) : null}
+                    {item.kind === "book" && item.number != null ? (
+                      <span className="text-muted"> · {volumeLabel(t, item.number)}</span>
+                    ) : null}
                   </p>
                   <div className="mt-0.5 flex flex-wrap items-center gap-2">
                     <StatusBadge item={item} />
                     <span className="text-xs text-faint">
-                      {t(`downloads.profile.${item.profile}`)}
-                      {item.size_bytes ? ` · ${formatBytes(item.size_bytes, i18n.language)}` : ""}
-                      {item.watched ? ` · ${t("downloads.watched")}` : ""}
+                      {[
+                        // A book is kept as it is.
+                        item.kind !== "book" && t(`downloads.profile.${item.profile}`),
+                        item.size_bytes && formatBytes(item.size_bytes, i18n.language),
+                        item.watched &&
+                          t(item.kind === "book" ? "downloads.read" : "downloads.watched"),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </div>
                   {item.status === "encoding" ? (

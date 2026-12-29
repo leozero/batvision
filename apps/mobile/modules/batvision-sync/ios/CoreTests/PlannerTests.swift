@@ -28,8 +28,36 @@ final class PlannerTests: XCTestCase {
       case let .request(key, _, _): return "request:\(key)"
       case let .download(key, _): return "download:\(key)"
       case let .confirm(key, _): return "confirm:\(key)"
+      case let .confirmBook(key, _, contentId): return "confirm:\(key):\(contentId)"
       }
     }
+  }
+
+  /// A book goes by its file, not by its profile (D132).
+  func testABookReplacedOnTheServerIsDownloadedAgain() {
+    func book(_ status: String, _ contentId: String) -> PlanEntry {
+      var e = entry(1, status, sizeBytes: gb)
+      e.kind = "book"
+      e.variantId = nil
+      e.contentId = contentId
+      e.url = "/b"
+      return e
+    }
+    func have(_ complete: Bool) -> [LocalRecord] {
+      [LocalRecord(key: "book-1", complete: complete, variantId: nil, profile: "max", audioLanguage: nil,
+                   sizeBytes: gb, contentId: "1-5")]
+    }
+    func decide(_ entry: PlanEntry, _ local: [LocalRecord]) -> Decision {
+      Planner.decide(plan: [entry], local: local, quotaBytes: nil)
+    }
+    XCTAssertEqual(steps(decide(book("ready", "1-5"), have(true))), ["confirm:book-1:1-5"])
+    XCTAssertEqual(decide(book("ready", "1-5"), have(true)).remove, [])
+    XCTAssertEqual(steps(decide(book("downloaded", "1-5"), have(true))), [])
+    XCTAssertEqual(decide(book("unavailable", "1-5"), have(true)).remove, [])
+    XCTAssertEqual(steps(decide(book("ready", "1-9"), have(true))), ["download:book-1"])
+    XCTAssertEqual(decide(book("ready", "1-9"), have(true)).remove, ["book-1"])
+    XCTAssertEqual(steps(decide(book("downloaded", "1-5"), [])), ["request:book-1"])
+    XCTAssertEqual(decide(book("ready", "1-5"), have(false)).remove, [])
   }
 
   func testRequestsWaitsForAndDownloadsExpectedItemsInOrder() {

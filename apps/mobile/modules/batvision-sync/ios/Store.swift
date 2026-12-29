@@ -1,17 +1,6 @@
 import Foundation
 import Security
 
-/// An offline progress record, as `POST /api/progress/batch` takes it.
-struct PendingProgress: Codable, Equatable {
-  let kind: String
-  let id: Int64
-  let positionMs: Int64
-  let played: Bool
-  let at: Int64
-
-  var json: [String: Any] { ["kind": kind, "id": id, "position_ms": positionMs, "played": played, "at": at] }
-}
-
 /// What the engine keeps between launches: the server and its device token (in the
 /// iOS keychain, readable in the background once the device was unlocked), pause,
 /// offline progress and the monthly mobile data count.
@@ -126,11 +115,10 @@ final class Store {
     defaults.set(try? JSONEncoder().encode(list), forKey: "pendingProgress")
   }
 
-  /// Keeps only the latest record per item.
   func addProgress(_ p: PendingProgress) {
     lock.lock()
     defer { lock.unlock() }
-    savePending(pendingUnlocked().filter { !($0.kind == p.kind && $0.id == p.id) } + [p])
+    savePending(PendingProgress.merge(pendingUnlocked(), p))
   }
 
   func removeProgress(_ sent: [PendingProgress]) {

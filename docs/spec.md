@@ -8,7 +8,7 @@
 ## 1. Vision and scope
 
 - **Audience:** personal and family use first, with several users. Then open-source release and Play Store publication.
-- **Full replacement for Jellyfin**, limited to **movies and TV series**.
+- **Full replacement for Jellyfin**, limited to **movies and TV series**, plus **books and comics** read in the web client (D130).
 - **Code mostly written by AI.** Tests are therefore mandatory: unit tests, and end-to-end (e2e) tests for critical flows.
 - **When to retire Jellyfin** is up to the server owner. It is not a project deliverable.
 
@@ -17,7 +17,7 @@
 - Intro skipping.
 - Parental controls.
 - Synchronized group playback.
-- Music, live TV, books.
+- Music, live TV.
 - Chromecast.
 - Reading NFO files.
 - Plugins.
@@ -62,7 +62,7 @@
 
 ```
 server/                 Rust project
-apps/web/
+apps/web/               the book reader is in src/reader/
 apps/desktop/           Electron
 apps/mobile/            Expo (Android, iOS, Android TV), Kotlin and Swift sync engine in modules/
 packages/api-client/    generated from the OpenAPI description, never edited by hand
@@ -102,6 +102,7 @@ docs/
   - series: `Shows/Name (Year)/Season 01/…S01E01…`.
   - a folder whose files name two dated movies or more (a saga, a box set) gives one movie per file; parts (`CD1`, `CD2`) and copies of one movie stay one movie (D83);
   - videos in a folder inside a movie's folder are its bonuses, not movies (D83);
+  - books: `Books/Series/Series T01.cbz`, `Books/Author/Title/Title.epub` (section 5.1);
   - a file whose name isn't UTF-8 (Latin-1) is skipped with a warning in the logs: rename it.
 - An **"Identify manually"** action in the UI fixes a wrong match.
 - Initial scan, then detection of additions, changes and removals.
@@ -144,6 +145,20 @@ docs/
   - progress (the 90 % mark) and timeline thumbnails follow the version played; downloads and the administrator's thumbnail batches use the default one.
 - **Timeline thumbnails** (trickplay, D99): one picture every 10 s, shown when hovering the seek bar (web, desktop) or dragging it (mobile). The server makes them the first time a player asks, then those of the next episode. It decodes the key frames only, on the graphics card when there is one (about 30 s for a 2-hour 4K HDR film), and each picture is the key frame nearest its time. An administrator can also make the missing ones in batches (the next X, or all of them) from the administration page; what players wait for goes first. They are sheets of 10 × 10 pictures of 320 × 180, kept in the cache. They need the server, so a downloaded copy played offline has none.
 
+### 5.1 Books and comics
+
+Libraries of kind `books` hold CBZ and EPUB files (D130).
+
+- **Shelves:** a folder holding several books is a series; a book alone in its folder, or at the root of the library, stands on its own. Volume numbers come from the file name (`T28`, `Tome #083`, `Vol. 3`…).
+- **Facts** (title, author, summary, volume, reading direction) come from the file itself, `ComicInfo.xml` or the EPUB's own metadata, then from its name. Nothing is fetched online. The cover is the first page, or the one the EPUB names.
+- **Progress** is kept per user on the server, for each book: page of a comic, chapter and place in it for an ebook. The last page marks the book as read. The home page has a "Continue reading" row (the book in progress, or the next volume of its series) and one for the books added lately; search finds books too.
+- **Comics:** one page, two pages (alone when the picture is a double page, or the cover) or scrolling; whole page or full width. Manga read from right to left when `ComicInfo.xml` says so or the path contains `manga`; the reader's settings change it, for the whole series and per user.
+- **Ebooks:** pages or scrolling, text size, dark, sepia or light, table of contents, links inside the book. A book's scripts never run.
+- **Turning pages:** the sides of the screen, a swipe, or the keyboard. The middle of the screen shows the controls.
+- **Phones and tablets** (D131) have the same shelves and readers as native screens, on Android and iOS: a Books tab when a library of books exists, the rows of the home page, search. Comics zoom with two fingers or a double tap, and a screen held sideways shows two pages.
+- **Offline** (D132): on Android and iOS, a book can be kept on the device, from its page or by holding a volume; from a series' page, the next X unread volumes, or all of them, are kept and refilled as they are read (D133). It's the original file, read without the server; the place reached is sent when the network is back, and the latest reading wins. Section 7 applies (Wi-Fi, quota, deletion a day after the last page).
+- **Not supported:** CBR, CB7 and PDF files; books with DRM (shown as protected); ebooks with a fixed layout, shown as ordinary text; selecting text in an ebook; zooming into a comic in the scrolling layout of the mobile app; keeping books in the desktop app; reading on a TV.
+
 ## 6. Authentication and security
 
 The server is exposed to the internet.
@@ -179,8 +194,9 @@ All the logic deciding what to download and what to delete lives in **one place*
 | Watchlist movies    | Every watchlist movie is expected on devices with automatic downloads enabled (off by default). **A watched movie leaves after 24 h.**    |
 | Watchlist series    | The next X unwatched episodes, as `rolling(X)`, on devices with automatic downloads. X is an account setting, 1 to 10, 2 by default.      |
 | Series `rolling(X)` | The next X unwatched episodes. The set refills as episodes are watched and new ones air, until the series ends or the subscription stops. |
+| Books `rolling(X)`  | The next X unread volumes of a series of books, or all of them, on phones and tablets (D133). Damaged or protected volumes are skipped.   |
 | Series `season(n)`  | Every episode of season n, once. It never moves on to the next season.                                                                    |
-| Manual download     | A movie or episode added by hand for one device.                                                                                          |
+| Manual download     | A movie, an episode or a book (phones and tablets, D132) added by hand for one device.                                                    |
 
 Series subscriptions and manual downloads are explicit requests for one device: they apply even with automatic downloads off. The audio language is chosen when requesting (default: the user's preferred audio language): every track is downloaded, this one plays first (D40).
 
@@ -260,7 +276,7 @@ A series in the watchlist (D73) is not a subscription: it belongs to the account
 ### 7.10 Android client
 
 - Native React Native screens (Expo, expo-router, NativeWind): home, movies, series, search, details, player, watchlist, downloads and device settings, sign-in. Administration and account security stay on the web (D61, D62).
-  - Tabs: Home, Movies, Series, Watchlist, Downloads; search is the magnifier at the top of Home, Movies and Series.
+  - Tabs: Home, Movies, Series, Books (when a library of books exists), Watchlist, Downloads; search is the magnifier at the top of Home, Movies and Series.
   - Device settings are rows showing the current value; each opens a sheet listing the options with a line explaining each one (quality, space, mobile data and its cap, storage).
 - First launch: server address, then sign-in (password + 2FA). The device token is kept in the Android keystore (expo-secure-store). One account per install (D67).
 - **Download engine in Kotlin** (D63), a local Expo module running on WorkManager so it works with the app closed: upload offline progress, fetch the plan, request, download with resume (HTTP Range), confirm, delete. It honours the device's network rules (Wi-Fi, mobile data mode and cap, charging) and shows a progress notification with Pause while downloading.

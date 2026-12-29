@@ -12,6 +12,7 @@ use tokio::{process::Command, sync::Semaphore, task::JoinSet};
 use utoipa::ToSchema;
 
 use super::{
+    book_names, books,
     media_info::ProbeFacts,
     naming::{self, DetectedMovie, DetectedSeries},
 };
@@ -27,6 +28,7 @@ pub struct ScanReport {
     pub movies: usize,
     pub series: usize,
     pub episodes: usize,
+    pub books: usize,
     /// Items not found anymore (hidden until their files come back).
     pub newly_missing: u64,
     pub files_probed: usize,
@@ -159,24 +161,25 @@ pub fn spawn_scheduler(state: AppState) {
     });
 }
 
-struct ScannedFile {
-    size: u64,
-    modified: i64,
+pub(super) struct ScannedFile {
+    pub(super) size: u64,
+    pub(super) modified: i64,
     /// Subtitle files next to the video (relative to the library), with what their name says.
     subtitles: Vec<(PathBuf, subtitles::Sidecar)>,
 }
 
 /// What a walk of a library folder found.
-struct Walk {
+pub(super) struct Walk {
     /// Files, by path relative to the library folder.
-    files: HashMap<PathBuf, ScannedFile>,
+    pub(super) files: HashMap<PathBuf, ScannedFile>,
     /// Folders (relative to the library) that couldn't be read: an `""` entry stands for
     /// the whole library. What they hold is unknown, not gone.
-    unreadable: Vec<PathBuf>,
+    pub(super) unreadable: Vec<PathBuf>,
 }
 
-/// Lists files under `root` (relative paths), off the async runtime.
-async fn walk(root: PathBuf) -> anyhow::Result<Walk> {
+/// Lists files under `root` (relative paths) but those `ignore` says no to, off the async
+/// runtime.
+async fn walk(root: PathBuf, ignore: fn(&Path) -> bool) -> anyhow::Result<Walk> {
     tokio::task::spawn_blocking(move || {
         anyhow::ensure!(
             root.is_dir(),
@@ -225,7 +228,7 @@ async fn walk(root: PathBuf) -> anyhow::Result<Walk> {
                 subtitle_files.push(relative);
                 continue;
             }
-            if naming::should_ignore(&relative) {
+            if ignore(&relative) {
                 continue;
             }
             // Gone since it was listed: the scan goes on without it.
@@ -275,7 +278,10 @@ async fn walk(root: PathBuf) -> anyhow::Result<Walk> {
 
 /// The JSON list of stored paths (`library/relative`) under which nothing may be marked
 /// missing: the folders the walk couldn't read. `""` stands for the whole library.
-fn unreadable_json(library_path: &Path, unreadable: &[PathBuf]) -> anyhow::Result<String> {
+pub(super) fn unreadable_json(
+    library_path: &Path,
+    unreadable: &[PathBuf],
+) -> anyhow::Result<String> {
     let paths: Vec<String> = unreadable
         .iter()
         .map(|relative| {
@@ -304,8 +310,9 @@ macro_rules! under_any {
         )
     };
 }
+pub(super) use under_any;
 
-fn path_str(path: &Path) -> String {
+pub(super) fn path_str(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
@@ -771,12 +778,16 @@ async fn scan_library(state: &AppState, library_id: i64) -> anyhow::Result<ScanR
             .fetch_one(&state.db)
             .await?;
     let library_path = PathBuf::from(&path);
-    let walked = walk(state.config.media_dir.join(&library_path)).await?;
+    let ignore = match kind.as_str() {
+        "books" => book_names::should_ignore,
+        _ => naming::should_ignore,
+    };
+    let walked = walk(state.config.media_dir.join(&library_path), ignore).await?;
     if !walked.unreadable.is_empty() {
         tracing::warn!(
             library = path,
             folders = walked.unreadable.len(),
-            "some folders couldn't be read: their videos are left as they were"
+            "some folders couldn't be read: their files are left as they were"
         );
     }
     let files = &walked.files;
@@ -785,14 +796,15 @@ async fn scan_library(state: &AppState, library_id: i64) -> anyhow::Result<ScanR
         // would mark the whole library missing, and devices would delete their downloads.
         let known: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM movies WHERE library_id = ?1 AND missing_since IS NULL)
-                 OR EXISTS (SELECT 1 FROM series WHERE library_id = ?1 AND missing_since IS NULL)",
+                 OR EXISTS (SELECT 1 FROM series WHERE library_id = ?1 AND missing_since IS NULL)
+                 OR EXISTS (SELECT 1 FROM books WHERE library_id = ?1 AND missing_since IS NULL)",
         )
         .bind(library_id)
         .fetch_one(&state.db)
         .await?;
         anyhow::ensure!(
             !known,
-            "library folder {path} has no video any more: is its disk mounted? Nothing was changed"
+            "library folder {path} has nothing any more: is its disk mounted? Nothing was changed"
         );
     }
     let listing: Vec<(PathBuf, u64)> = files.iter().map(|(p, f)| (p.clone(), f.size)).collect();
@@ -818,6 +830,11 @@ async fn scan_library(state: &AppState, library_id: i64) -> anyhow::Result<ScanR
 
     let mut report = ScanReport::default();
     match kind.as_str() {
+        "books" => {
+            let db = &state.db;
+            books::sync_books(db, library_id, &walked, &library_path, &mut report).await?;
+            books::analyze_new_books(db, &state.config.media_dir, library_id, &mut report).await?;
+        }
         "movies" => {
             let detected = naming::detect_movies(&library_path, &listing);
             sync_movies(
@@ -847,6 +864,8 @@ async fn scan_library(state: &AppState, library_id: i64) -> anyhow::Result<ScanR
     probe_new_files(state, library_id, &mut report).await?;
 
     match &state.tmdb {
+        // TMDB knows no book: what they say of themselves is all there is.
+        _ if kind == "books" => {}
         Some(tmdb) => {
             let languages = metadata::languages(&state.db, &state.config.default_language).await?;
             let counts = metadata::refresh_library(&state.db, tmdb, library_id, &languages).await?;

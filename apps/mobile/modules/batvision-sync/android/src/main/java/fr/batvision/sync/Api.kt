@@ -76,11 +76,19 @@ class Api(private val server: String, private val token: String) {
     send("POST", "/api/downloads/confirm", JSONObject().put("variant_id", variantId))
   }
 
+  /** This device has the book's file (D132). */
+  fun confirmBook(id: Long, contentId: String) {
+    send("PUT", "/api/books/$id/downloaded", JSONObject().put("content_id", contentId))
+  }
+
+  /** What to keep with a book's file, to read it without the server. */
+  fun offlineBook(id: Long) = JSONObject(send("GET", "/api/books/$id/offline", null))
+
   fun progress(batch: List<PendingProgress>) {
     send("POST", "/api/progress/batch", JSONArray(batch.map(Store::progressJson)))
   }
 
-  /** `/api/movies/{id}` or `/api/episodes/{id}`. */
+  /** `/api/movies/{id}`, `/api/episodes/{id}` or `/api/books/{id}`. */
   fun detail(kind: String, id: Long) = JSONObject(send("GET", "/api/${kind}s/$id", null))
 
   /** A file, from `offset` when resuming. The caller closes the response. */
@@ -114,7 +122,7 @@ class Api(private val server: String, private val token: String) {
     private fun JSONObject.int(name: String): Int? = if (!has(name) || isNull(name)) null else getInt(name)
 
     /** The kinds this engine downloads; a newer server may list others. */
-    private val KINDS = setOf("movie", "episode")
+    private val KINDS = setOf("movie", "episode", "book")
 
     /** One plan item, or `null` for a kind this version doesn't know: skipped, not failed. */
     fun parseEntry(o: JSONObject): PlanEntry? {
@@ -143,6 +151,7 @@ class Api(private val server: String, private val token: String) {
         error = o.str("error"),
         source = o.str("source"),
         contentId = o.str("content_id"),
+        number = if (!o.has("number") || o.isNull("number")) null else o.getDouble("number"),
       )
     }
   }

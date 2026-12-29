@@ -4,6 +4,7 @@ import {
   naturalDirection,
   parseSort,
   parseWatchedFilter,
+  SORT_ORDERS,
   type SortDirection,
   type SortOrder,
   WATCHED_FILTERS,
@@ -17,7 +18,14 @@ import { LoadMore, PosterCard, PosterGrid } from "../components/media";
 import { Button, EmptyState, LoadError, Page, Select, Skeleton } from "../components/ui";
 import { moviesQuery, seriesListQuery } from "../lib/queries";
 
-type Sorting = { sort: SortOrder; direction: SortDirection };
+export type Sorting = { sort: SortOrder; direction: SortDirection };
+
+const SORT_LABELS = {
+  added: "browse.sortAdded",
+  title: "browse.sortTitle",
+  year: "browse.sortYear",
+  rating: "browse.sortRating",
+} as const;
 
 function read(key: string): string | null {
   try {
@@ -36,7 +44,7 @@ function write(key: string, value: string) {
 }
 
 /** The page's sort and direction, remembered per page (D75). `initial` comes from a link. */
-function useSort(key: string, initial?: SortOrder) {
+export function useSort(key: string, initial?: SortOrder) {
   const [sorting, setSorting] = useState<Sorting>(() => {
     if (initial) {
       const s = { sort: initial, direction: naturalDirection(initial) };
@@ -55,7 +63,7 @@ function useSort(key: string, initial?: SortOrder) {
 }
 
 /** All, to watch, or watched: remembered per page. */
-function useWatchedFilter(key: string) {
+export function useWatchedFilter(key: string) {
   const [filter, setFilter] = useState<WatchedFilter>(() => parseWatchedFilter(read(key)));
   const update = (next: WatchedFilter) => {
     setFilter(next);
@@ -64,8 +72,10 @@ function useWatchedFilter(key: string) {
   return [filter, update] as const;
 }
 
-function BrowseHeader({
+export function BrowseHeader({
   title,
+  sorts = SORT_ORDERS,
+  labels = "browse.watched",
   total,
   sorting,
   onSort,
@@ -73,6 +83,10 @@ function BrowseHeader({
   onFilter,
 }: {
   title: string;
+  /** The sorts on offer. */
+  sorts?: readonly SortOrder[];
+  /** Translation prefix of the filter: books are read, not watched. */
+  labels?: "browse.watched" | "books.filter";
   total?: number;
   sorting: Sorting;
   onSort: (s: Sorting) => void;
@@ -106,7 +120,7 @@ function BrowseHeader({
                 filter === f ? "bg-accent text-accent-ink" : "text-muted hover:text-fg"
               }`}
             >
-              {t(`browse.watched.${f}`)}
+              {t(`${labels}.${f}`)}
             </button>
           ))}
         </fieldset>
@@ -119,10 +133,11 @@ function BrowseHeader({
           }}
           aria-label={t("browse.sort")}
         >
-          <option value="added">{t("browse.sortAdded")}</option>
-          <option value="title">{t("browse.sortTitle")}</option>
-          <option value="year">{t("browse.sortYear")}</option>
-          <option value="rating">{t("browse.sortRating")}</option>
+          {sorts.map((s) => (
+            <option key={s} value={s}>
+              {t(SORT_LABELS[s])}
+            </option>
+          ))}
         </Select>
         <Button
           variant="ghost"
@@ -138,7 +153,7 @@ function BrowseHeader({
   );
 }
 
-function GridSkeleton() {
+export function GridSkeleton() {
   return (
     <PosterGrid>
       {Array.from({ length: 18 }, (_, i) => (

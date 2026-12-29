@@ -1,5 +1,10 @@
 import { useSyncExternalStore } from "react";
-import { BatvisionSync, type SyncItem, type SyncState } from "../../modules/batvision-sync";
+import {
+  BatvisionSync,
+  type KeptKind,
+  type SyncItem,
+  type SyncState,
+} from "../../modules/batvision-sync";
 
 export { BatvisionSync, type SyncItem, type SyncState };
 
@@ -32,6 +37,6 @@ export function useSyncState(): SyncState {
 }
 
 /** This phone's copy of an item, from the live state. */
-export function useLocalItem(kind: "movie" | "episode", id: number): SyncItem | undefined {
+export function useLocalItem(kind: KeptKind, id: number): SyncItem | undefined {
   return useSyncState().items.find((i) => i.kind === kind && i.id === id);
 }

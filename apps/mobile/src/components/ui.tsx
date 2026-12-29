@@ -1,6 +1,6 @@
 import { Image } from "expo-image";
 import { router } from "expo-router";
-import { BookmarkCheck, Check, Film, HardDriveDownload } from "lucide-react-native";
+import { BookmarkCheck, BookOpen, Check, Film, HardDriveDownload } from "lucide-react-native";
 import {
   type ComponentProps,
   cloneElement,
@@ -248,20 +248,24 @@ export function Badge({
 
 /** What a poster shows in its corners: watched, in the watchlist, on this phone. */
 export type PosterBadges = {
-  kind: "movie" | "series";
+  kind: "movie" | "series" | "book" | "book-series";
   id: number;
   watched?: boolean;
   inWatchlist?: boolean;
+  /** Books left to read in a series. */
+  unread?: number;
 };
 
-/** The movie, or an episode of the series, is on this phone. */
+/** The movie or the book, or an episode or a volume of the series, is on this phone. */
 function useDownloaded(badges: PosterBadges | undefined) {
   const { items } = useSyncState();
   if (!badges) return false;
-  return items.some((i) =>
-    badges.kind === "movie"
-      ? i.kind === "movie" && i.id === badges.id && i.status === "done"
-      : i.kind === "episode" && i.meta.seriesId === badges.id && i.status === "done",
+  const { kind, id } = badges;
+  const inSeries = kind === "series" ? "episode" : kind === "book-series" ? "book" : null;
+  return items.some(
+    (i) =>
+      i.status === "done" &&
+      (inSeries ? i.kind === inSeries && i.meta.seriesId === id : i.kind === kind && i.id === id),
   );
 }
 
@@ -277,13 +281,17 @@ export function Poster({
   progress,
   className,
   badges,
+  icon = badges?.kind.startsWith("book") ? "book" : "film",
 }: {
   uri?: string | null;
   progress?: number;
   className?: string;
   badges?: PosterBadges;
+  /** Shown when there's no picture. */
+  icon?: "book" | "film";
 }) {
   const downloaded = useDownloaded(badges);
+  const [failed, setFailed] = useState<string | null>(null);
   // On a TV, the ring around the poster the remote is on (D112).
   const ring = useFocusRing();
   return (
@@ -291,16 +299,22 @@ export function Poster({
       style={ring}
       className={`aspect-[2/3] overflow-hidden rounded-card bg-surface-2 ${className ?? ""}`}
     >
-      {uri ? (
+      {uri && uri !== failed ? (
         <Image
           source={{ uri }}
           style={{ width: "100%", height: "100%" }}
           contentFit="cover"
           transition={200}
+          // A book without a cover.
+          onError={() => setFailed(uri)}
         />
       ) : (
         <View className="flex-1 items-center justify-center">
-          <Film color={COLORS.faint} size={ui(28)} />
+          {icon === "book" ? (
+            <BookOpen color={COLORS.faint} size={ui(28)} />
+          ) : (
+            <Film color={COLORS.faint} size={ui(28)} />
+          )}
         </View>
       )}
       {badges?.inWatchlist || downloaded ? (
@@ -320,6 +334,10 @@ export function Poster({
       {badges?.watched ? (
         <View className="absolute right-1.5 top-1.5 size-6 items-center justify-center rounded-full bg-accent">
           <Check color={COLORS.accentInk} size={ui(14)} strokeWidth={3} />
+        </View>
+      ) : badges?.unread ? (
+        <View className="absolute right-1.5 top-1.5 rounded-full bg-black/70 px-2 py-0.5">
+          <Text className="text-xs font-semibold text-fg">{badges.unread}</Text>
         </View>
       ) : null}
       {progress ? (

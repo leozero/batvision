@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Clapperboard } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { ReadingCard, ShelfCard } from "../components/books";
 import { Hero, PosterCard, Row, RowSkeleton, WideCard } from "../components/media";
 import { buttonClass, EmptyState, LoadError, Page, Skeleton } from "../components/ui";
 import { homeQuery, meQuery } from "../lib/queries";
@@ -30,7 +31,11 @@ export function HomePage() {
     );
   }
 
-  const empty = !data.hero && data.recent_movies.length === 0 && data.recent_series.length === 0;
+  const empty =
+    !data.hero &&
+    data.recent_movies.length === 0 &&
+    data.recent_series.length === 0 &&
+    data.recent_books.length === 0;
   if (empty) {
     return (
       <Page className="px-4 pt-10">
@@ -68,6 +73,15 @@ export function HomePage() {
             ))}
           </Row>
         ) : null}
+        {data.continue_reading.length > 0 ? (
+          <Row title={t("home.continueReading")}>
+            {data.continue_reading.map((book, i) => (
+              <div key={book.id} className="w-36 shrink-0 sm:w-44">
+                <ReadingCard book={book} index={i} />
+              </div>
+            ))}
+          </Row>
+        ) : null}
         {data.recent_movies.length > 0 ? (
           <Row title={t("home.recentMovies")}>
             {data.recent_movies.map((movie, i) => (
@@ -102,6 +116,15 @@ export function HomePage() {
             {data.recent_series.map((series, i) => (
               <div key={series.id} className="w-36 shrink-0 sm:w-44">
                 <PosterCard item={series} kind="series" index={i} />
+              </div>
+            ))}
+          </Row>
+        ) : null}
+        {data.recent_books.length > 0 ? (
+          <Row title={t("home.recentBooks")}>
+            {data.recent_books.map((item, i) => (
+              <div key={`${item.kind}-${item.id}`} className="w-36 shrink-0 sm:w-44">
+                <ShelfCard item={item} index={i} />
               </div>
             ))}
           </Row>

@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!**/schema.d.ts", "!**/openapi.json", "!server"]
+    "includes": ["**", "!**/schema.d.ts", "!**/openapi.json", "!**/*.generated.ts", "!server"]
   },
   "formatter": {
     "indentStyle": "space",

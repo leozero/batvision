@@ -9,8 +9,12 @@ import org.json.JSONObject
 
 const val VIDEO = "video.mp4"
 const val PARTIAL = "video.mp4.part"
+/** A book, unpacked: what the server says of it, written once its files are all there (D132). */
+const val BOOK = "book.json"
+/** Its pages or files. */
+const val BOOK_CONTENT = "content"
 private const val MANIFEST = "batvision.json"
-private val KEY = Regex("^(movie|episode)-\\d+$")
+private val KEY = Regex("^(movie|episode|book)-\\d+$")
 /** An item being copied into the new folder: renamed to its key once whole (D119). */
 private const val MOVING_SUFFIX = ".moving"
 
@@ -29,6 +33,8 @@ data class StoredMeta(
   val backdrop: String? = null,
   val still: String? = null,
   val durationMs: Long? = null,
+  /** A comic's volume; its own title, or an ebook's author, is in `episodeTitle`. */
+  val number: Double? = null,
 )
 
 data class StoredItem(
@@ -50,7 +56,14 @@ data class StoredItem(
   val downloadedAt: Long?,
   /** The plan's `content_id` of the file this was downloaded from. */
   val contentId: String? = null,
-)
+  /** Books: the page or document, and how far in it. `played` says it was read once. */
+  val section: Int = 0,
+  val sectionProgress: Double = 0.0,
+  val rightToLeft: Boolean = false,
+) {
+  /** The file that says the item is there. */
+  val mainFile get() = if (!complete) PARTIAL else if (kind == "book") BOOK else VIDEO
+}
 
 /** What's downloaded, in `<folder>/batvision.json`, one sub-folder per item (as on desktop). */
 class Library(folder: File, elsewhere: List<File> = emptyList()) {
@@ -60,7 +73,7 @@ class Library(folder: File, elsewhere: List<File> = emptyList()) {
    * there, and they're found there until the move is over. */
   @Volatile var elsewhere: List<File> = elsewhere
   private val items = LinkedHashMap<String, StoredItem>()
-  /** The items came from a manifest (here, or where a move left it). */
+  /** The items are written in a manifest (here, or where a move left it). */
   private var known = false
 
   init {
@@ -84,7 +97,7 @@ class Library(folder: File, elsewhere: List<File> = emptyList()) {
       }
     }
     // Forget items whose files are gone.
-    items.values.removeAll { !File(dir(it.key), if (it.complete) VIDEO else PARTIAL).exists() }
+    items.values.removeAll { !File(dir(it.key), it.mainFile).exists() }
   }
 
   @Synchronized
@@ -93,6 +106,7 @@ class Library(folder: File, elsewhere: List<File> = emptyList()) {
     val tmp = File(folder, "$MANIFEST.tmp")
     tmp.writeText(JSONObject().put("items", JSONArray(items.values.map(::toJson))).toString())
     tmp.renameTo(File(folder, MANIFEST))
+    known = true
   }
 
   @Synchronized fun all(): List<StoredItem> = items.values.toList()
@@ -124,7 +138,7 @@ class Library(folder: File, elsewhere: List<File> = emptyList()) {
     save()
   }
 
-  /** Bytes on disk for each item, as the planner wants them. */
+  /** Bytes for each item, as the planner wants them: for a book, those of its file. */
   @Synchronized
   fun records(): Map<String, LocalRecord> = items.values.associate { item ->
     val size = if (item.complete) item.sizeBytes else File(dir(item.key), PARTIAL).let { if (it.exists()) it.length() else 0L }
@@ -195,10 +209,13 @@ class Library(folder: File, elsewhere: List<File> = emptyList()) {
         .put("poster", i.meta.poster ?: JSONObject.NULL)
         .put("backdrop", i.meta.backdrop ?: JSONObject.NULL)
         .put("still", i.meta.still ?: JSONObject.NULL)
-        .put("durationMs", i.meta.durationMs ?: JSONObject.NULL))
+        .put("durationMs", i.meta.durationMs ?: JSONObject.NULL)
+        .put("number", i.meta.number ?: JSONObject.NULL))
       .put("positionMs", i.positionMs).put("played", i.played).put("positionAt", i.positionAt)
       .put("downloadedAt", i.downloadedAt ?: JSONObject.NULL)
       .put("contentId", i.contentId ?: JSONObject.NULL)
+      .put("section", i.section).put("sectionProgress", i.sectionProgress)
+      .put("rightToLeft", i.rightToLeft)
 
     fun fromJson(o: JSONObject): StoredItem {
       val subs = o.optJSONArray("subtitles") ?: JSONArray()
@@ -226,12 +243,16 @@ class Library(folder: File, elsewhere: List<File> = emptyList()) {
           backdrop = m.str("backdrop"),
           still = m.str("still"),
           durationMs = m.long("durationMs"),
+          number = if (m.isNull("number")) null else m.getDouble("number"),
         ),
         positionMs = o.optLong("positionMs"),
         played = o.optBoolean("played"),
         positionAt = o.optLong("positionAt"),
         downloadedAt = o.long("downloadedAt"),
         contentId = o.str("contentId"),
+        section = o.optInt("section"),
+        sectionProgress = o.optDouble("sectionProgress", 0.0),
+        rightToLeft = o.optBoolean("rightToLeft"),
       )
     }
   }

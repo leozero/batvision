@@ -10,9 +10,12 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useState } from "react";
 import { BatvisionSync } from "../../modules/batvision-sync";
+import { type BookSource, localSource } from "../reader/source";
 import { ApiError, api, call, type Schemas } from "./api";
 import { cachePreferences } from "./prefsCache";
+import { session } from "./session";
 
 export type { SortDirection, SortOrder, WatchedFilter } from "@batvision/core/sort";
 
@@ -108,6 +111,89 @@ export const episodeQuery = (id: number) =>
     queryFn: () => call(api().GET("/api/episodes/{id}", { params: { path: { id } } })),
   });
 
+/** The kinds of libraries the server has: books only show when there's one for them. */
+export const librariesQuery = queryOptions({
+  queryKey: ["libraries"],
+  queryFn: () => call(api().GET("/api/libraries")),
+  staleTime: 5 * 60_000,
+});
+
+export const booksQuery = (
+  sort: "added" | "title",
+  order: SortDirection,
+  filter: WatchedFilter = "all",
+) =>
+  infiniteQueryOptions({
+    queryKey: ["books", sort, order, filter],
+    queryFn: ({ pageParam }) =>
+      call(
+        api().GET("/api/books", {
+          params: {
+            query: { sort, order, read: watchedParam(filter), limit: PAGE, offset: pageParam },
+          },
+        }),
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((n, p) => n + p.items.length, 0);
+      return loaded < last.total ? loaded : undefined;
+    },
+  });
+
+export const bookSeriesQuery = (id: number) =>
+  queryOptions({
+    queryKey: ["book-series", id],
+    queryFn: () => call(api().GET("/api/books/series/{id}", { params: { path: { id } } })),
+  });
+
+export const bookQuery = (id: number) =>
+  queryOptions({
+    queryKey: ["book", id],
+    queryFn: () => call(api().GET("/api/books/{id}", { params: { path: { id } } })),
+  });
+
+/**
+ * A book opened in the reader. Asked again each time it opens (the position may have moved
+ * on another device), never while it's open: the pages would load again.
+ */
+export const openBookQuery = (id: number) =>
+  queryOptions({
+    queryKey: ["open-book", id],
+    queryFn: async (): Promise<BookSource> =>
+      (await localSource(id)) ?? {
+        open: await call(api().GET("/api/books/{id}/open", { params: { path: { id } } })),
+        local: null,
+      },
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+    refetchOnReconnect: false,
+  });
+
+/** What shows a book's progress. */
+export function invalidateBooks(qc: ReturnType<typeof useQueryClient>) {
+  for (const key of ["books", "book", "book-series", "home"])
+    void qc.invalidateQueries({ queryKey: [key] });
+}
+
+export function useSetRead() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { kind: "book" | "series"; id: number; read: boolean }) => {
+      const init = { params: { path: { id: v.id } }, body: { read: v.read } };
+      return call<unknown>(
+        v.kind === "book"
+          ? api().PUT("/api/books/{id}/read", init)
+          : api().PUT("/api/books/series/{id}/read", init),
+      );
+    },
+    onSuccess: () => {
+      invalidateBooks(qc);
+      // The next volumes to keep on this device are others now (D133).
+      BatvisionSync.syncNow();
+    },
+  });
+}
+
 export const searchQuery = (q: string) =>
   queryOptions({
     queryKey: ["search", q],
@@ -166,11 +252,40 @@ export function useManualDownload() {
   });
 }
 
+/** Asks for books on this very device (D132); `asked`: those it was just asked for. */
+export function useKeepBook() {
+  const download = useManualDownload();
+  const [asked, setAsked] = useState<number[]>([]);
+  return {
+    keep(id: number) {
+      const deviceId = session().deviceId;
+      if (deviceId == null) return;
+      download.mutate(
+        { device_id: deviceId, kind: "book", id },
+        { onSuccess: () => setAsked((ids) => [...ids, id]) },
+      );
+    },
+    asked,
+    isPending: download.isPending,
+    error: download.error,
+  };
+}
+
 export function useSubscribe() {
   const changed = useDownloadsChange();
   return useMutation({
     mutationFn: (body: Schemas["SubscribeRequest"]) =>
       call(api().POST("/api/downloads/subscriptions", { body })),
+    onSuccess: changed,
+  });
+}
+
+/** Keeps the next volumes of a series on this very device (D133). */
+export function useKeepVolumes() {
+  const changed = useDownloadsChange();
+  return useMutation({
+    mutationFn: (body: Schemas["SubscribeBooksRequest"]) =>
+      call(api().POST("/api/downloads/book-subscriptions", { body })),
     onSuccess: changed,
   });
 }

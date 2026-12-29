@@ -87,11 +87,21 @@ final class Api {
     _ = try await send("POST", "/api/downloads/confirm", ["variant_id": variantId])
   }
 
+  /// This device has the book's file (D132).
+  func confirmBook(id: Int64, contentId: String) async throws {
+    _ = try await send("PUT", "/api/books/\(id)/downloaded", ["content_id": contentId])
+  }
+
+  /// What to keep with a book's file, to read it without the server.
+  func offlineBook(id: Int64) async throws -> [String: Any] {
+    try object(try await send("GET", "/api/books/\(id)/offline"))
+  }
+
   func progress(_ batch: [PendingProgress]) async throws {
     _ = try await send("POST", "/api/progress/batch", batch.map(\.json))
   }
 
-  /// `/api/movies/{id}` or `/api/episodes/{id}`.
+  /// `/api/movies/{id}`, `/api/episodes/{id}` or `/api/books/{id}`.
   func detail(kind: String, id: Int64) async throws -> [String: Any] {
     try object(try await send("GET", "/api/\(kind)s/\(id)"))
   }

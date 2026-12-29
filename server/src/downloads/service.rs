@@ -9,8 +9,8 @@ use utoipa::ToSchema;
 use super::{
     encode::{self, Encoders, VariantSubtitle},
     plan::{
-        self, EpisodeRef, ExpectedItem, Inputs, ItemState, ManualEntry, Mode, Profile,
-        Subscription, WatchlistEntry, WatchlistTarget,
+        self, BookSubscription, EpisodeRef, ExpectedItem, Inputs, ItemState, ManualEntry, Mode,
+        Profile, Subscription, VolumeRef, WatchlistEntry, WatchlistTarget,
     },
 };
 use crate::{
@@ -18,9 +18,10 @@ use crate::{
     auth::Platform,
     db::now,
     error::{ApiError, ApiResult},
-    library::media_info::TrackKind,
+    library::{books, media_info::TrackKind},
     playback::signing::Grant,
-    userdata::PlayableKind,
+    routes::books::BookToDownload,
+    userdata::{DownloadKind, PlayableKind},
 };
 
 const URL_LIFETIME_SECS: i64 = 12 * 3600;
@@ -191,6 +192,12 @@ async fn load_episodes(state: &AppState, inputs: &mut Inputs, series_id: i64) ->
     Ok(())
 }
 
+/// How many items a rolling subscription keeps; stored without a count: all the next
+/// ones (D108).
+fn rolling_count(count: Option<i64>) -> usize {
+    count.map_or(usize::MAX, |c| c.max(1) as usize)
+}
+
 /// Everything the expected-set computation needs for this device.
 pub async fn load_inputs(
     state: &AppState,
@@ -218,9 +225,8 @@ pub async fn load_inputs(
                 number: season.unwrap_or(1),
             }
         } else {
-            // No count: all the next episodes (D108).
             Mode::Rolling {
-                count: count.map_or(usize::MAX, |c| c.max(1) as usize),
+                count: rolling_count(count),
             }
         };
         inputs.subscriptions.push(Subscription {
@@ -231,6 +237,34 @@ pub async fn load_inputs(
         });
         load_episodes(state, &mut inputs, series_id).await?;
     }
+
+    let book_subs: Vec<(i64, Option<i64>)> = sqlx::query_as(
+        "SELECT series_id, count FROM book_subscriptions WHERE device_id = ?
+         ORDER BY created_at, id",
+    )
+    .bind(device_id)
+    .fetch_all(&state.db)
+    .await?;
+    for (series_id, count) in book_subs {
+        let volumes = books::load(&state.db, user_id, None, Some(series_id)).await?;
+        inputs.book_subscriptions.push(BookSubscription {
+            count: rolling_count(count),
+            volumes: volumes
+                .iter()
+                .map(|b| VolumeRef {
+                    id: b.id,
+                    readable: b.error.is_none(),
+                })
+                .collect(),
+        });
+    }
+    inputs.on_device =
+        sqlx::query_as("SELECT item_kind, item_id FROM device_downloads WHERE device_id = ?")
+            .bind(device_id)
+            .fetch_all(&state.db)
+            .await?
+            .into_iter()
+            .collect();
 
     // Watchlist movies, then series with the series' audio choice (D20, D73).
     let movies = sqlx::query_as::<_, (i64, Option<String>, i64)>(
@@ -273,28 +307,36 @@ pub async fn load_inputs(
         .await?;
     inputs.watchlist_episodes = count.clamp(1, 10) as usize;
 
-    inputs.manual = sqlx::query_as::<_, (String, i64, Option<Profile>, Option<String>)>(
-        "SELECT item_kind, item_id, profile, audio_language FROM manual_downloads
+    inputs.manual = sqlx::query_as::<_, (DownloadKind, i64, i64, Option<Profile>, Option<String>)>(
+        "SELECT item_kind, item_id, created_at, profile, audio_language FROM manual_downloads
          WHERE device_id = ? ORDER BY created_at, id",
     )
     .bind(device_id)
     .fetch_all(&state.db)
     .await?
     .into_iter()
-    .map(|(kind, id, profile, audio_language)| ManualEntry {
-        kind: if kind == "movie" {
-            PlayableKind::Movie
-        } else {
-            PlayableKind::Episode
+    .map(
+        |(kind, id, asked_at, profile, audio_language)| ManualEntry {
+            kind,
+            id,
+            asked_at,
+            // A book is the original file, whatever the device takes for videos: only
+            // mobile data without limits brings it, as for an original video.
+            profile: (kind == DownloadKind::Book)
+                .then_some(Profile::Max)
+                .or(profile),
+            audio_language,
         },
-        id,
-        profile,
-        audio_language,
-    })
+    )
     .collect();
 
-    let states: Vec<(String, i64, bool, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT item_kind, item_id, played, position_ms, last_played_at FROM user_item_data WHERE user_id = ?",
+    // A book read once and opened again isn't finished: it stays until it is.
+    let states: Vec<(DownloadKind, i64, bool, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT item_kind, item_id, played, position_ms, last_played_at FROM user_item_data
+           WHERE user_id = ?1
+         UNION ALL
+         SELECT 'book', book_id, read AND progress = 0, 0, last_read_at FROM user_book_data
+           WHERE user_id = ?1",
     )
     .bind(user_id)
     .fetch_all(&state.db)
@@ -302,11 +344,6 @@ pub async fn load_inputs(
     inputs.states = states
         .into_iter()
         .map(|(kind, id, played, position_ms, last_played_at)| {
-            let kind = if kind == "movie" {
-                PlayableKind::Movie
-            } else {
-                PlayableKind::Episode
-            };
             (
                 (kind, id),
                 ItemState {
@@ -347,17 +384,22 @@ pub struct SubtitleFile {
 pub struct PlanItem {
     #[serde(flatten)]
     pub item: ExpectedItem,
-    /// Movie title, or series title for an episode.
+    /// Movie title, series title for an episode or a comic's volume, title of an ebook.
     pub title: String,
+    /// An episode's title, a comic's own, or an ebook's author.
     pub episode_title: Option<String>,
     pub series_id: Option<i64>,
     pub season_number: Option<i64>,
     pub episode_number: Option<i64>,
+    /// A comic's volume.
+    pub number: Option<f64>,
+    /// On TMDB; for a book, the address of its cover on this server.
     pub poster_path: Option<String>,
     pub duration_ms: Option<i64>,
     pub status: DownloadStatus,
+    /// `None` for a book: the device downloads the library's own file (D132).
     pub variant_id: Option<i64>,
-    /// The encoded file's identity. A variant id alone can come back for another encode
+    /// The file's identity. A variant id alone can come back for another encode
     /// (a file replaced, its versions deleted): a partial download kept under another
     /// value is from a different file and must start over.
     pub content_id: Option<String>,
@@ -450,13 +492,54 @@ async fn variant_key(
     item: &ExpectedItem,
     device_av1: bool,
 ) -> ApiResult<Option<VariantKey>> {
-    let videos = default_videos(state, &[(item.kind, item.id)]).await?;
+    let Some(kind) = item.kind.playable() else {
+        return Ok(None);
+    };
+    let videos = default_videos(state, &[(kind, item.id)]).await?;
     Ok(variant_key_of(
         item,
-        videos.get(&(item.kind, item.id)),
+        videos.get(&(kind, item.id)),
         device_av1,
         &encoders(state),
     ))
+}
+
+/// What a device said it downloaded.
+struct OnDevice {
+    profile: Profile,
+    size_bytes: Option<i64>,
+    /// Books only.
+    content_id: Option<String>,
+}
+
+/// A book is ready as it is: nothing to ask for, nothing to encode (D132).
+fn book_item(item: ExpectedItem, book: &BookToDownload, on_device: Option<&OnDevice>) -> PlanItem {
+    let status = if on_device.is_some_and(|d| d.content_id.as_ref() == Some(&book.content_id)) {
+        DownloadStatus::Downloaded
+    } else if book.url.is_some() {
+        DownloadStatus::Ready
+    } else {
+        DownloadStatus::Unavailable
+    };
+    PlanItem {
+        item,
+        title: book.title.clone(),
+        episode_title: book.subtitle.clone(),
+        series_id: book.series_id,
+        season_number: None,
+        episode_number: None,
+        number: book.number,
+        poster_path: Some(book.cover_url.clone()),
+        duration_ms: None,
+        status,
+        variant_id: None,
+        content_id: Some(book.content_id.clone()),
+        progress: 1.0,
+        size_bytes: Some(book.size_bytes),
+        url: book.url.clone().filter(|_| status == DownloadStatus::Ready),
+        subtitles: vec![],
+        error: None,
+    }
 }
 
 /// The device's expected set, with the download state of each item.
@@ -499,22 +582,42 @@ pub async fn plan_for_device(
     if stale.rows_affected() > 0 {
         drop_unwanted_encodes(state).await?;
     }
-    let downloaded: HashMap<(String, i64), (Profile, Option<i64>)> = sqlx::query_as::<
-        _,
-        (String, i64, Profile, Option<i64>),
-    >(
-        "SELECT item_kind, item_id, profile, size_bytes FROM device_downloads WHERE device_id = ?",
-    )
-    .bind(device_id)
-    .fetch_all(&state.db)
-    .await?
-    .into_iter()
-    .map(|(k, id, p, size)| ((k, id), (p, size)))
-    .collect();
+    let downloaded: HashMap<(DownloadKind, i64), OnDevice> =
+        sqlx::query_as::<_, (DownloadKind, i64, Profile, Option<i64>, Option<String>)>(
+            "SELECT item_kind, item_id, profile, size_bytes, content_id FROM device_downloads
+         WHERE device_id = ?",
+        )
+        .bind(device_id)
+        .fetch_all(&state.db)
+        .await?
+        .into_iter()
+        .map(|(k, id, profile, size_bytes, content_id)| {
+            (
+                (k, id),
+                OnDevice {
+                    profile,
+                    size_bytes,
+                    content_id,
+                },
+            )
+        })
+        .collect();
 
     // What each item needs, read for all of them at once: the plan of a device holding
     // hundreds of items made several queries per item (D123).
-    let keys: Vec<(PlayableKind, i64)> = expected.iter().map(|i| (i.kind, i.id)).collect();
+    let keys: Vec<(PlayableKind, i64)> = expected
+        .iter()
+        .filter_map(|i| Some((i.kind.playable()?, i.id)))
+        .collect();
+    let books = crate::routes::books::to_download(
+        state,
+        expected
+            .iter()
+            .filter(|i| i.kind == DownloadKind::Book)
+            .map(|i| i.id)
+            .collect(),
+    )
+    .await?;
     let ids_of = |kind: PlayableKind| {
         let ids: Vec<i64> = keys
             .iter()
@@ -582,8 +685,18 @@ pub async fn plan_for_device(
     .collect();
 
     let mut items = Vec::with_capacity(expected.len());
-    for (mut item, card) in expected.into_iter().zip(cards) {
-        let key = (item.kind, item.id);
+    let mut cards = cards.into_iter();
+    for mut item in expected {
+        let on_device = downloaded.get(&(item.kind, item.id));
+        let Some(kind) = item.kind.playable() else {
+            // Gone from the server for good: the device drops it.
+            if let Some(book) = books.get(&item.id) {
+                items.push(book_item(item, book, on_device));
+            }
+            continue;
+        };
+        let card = cards.next().ok_or(ApiError::NotFound)?;
+        let key = (kind, item.id);
         // Every audio track is in the file (D40): the language says which one the device
         // plays first.
         if item.audio_language.is_none() {
@@ -603,6 +716,7 @@ pub async fn plan_for_device(
             series_id: card.series_id,
             season_number: card.season_number,
             episode_number: card.episode_number,
+            number: None,
             poster_path: card.poster_path,
             duration_ms: card.duration_ms,
             item,
@@ -615,12 +729,11 @@ pub async fn plan_for_device(
             subtitles: vec![],
             error: None,
         };
-        if let Some((profile, size)) =
-            downloaded.get(&(out.item.kind.as_str().to_owned(), out.item.id))
-            && *profile == out.item.profile
+        if let Some(file) = on_device
+            && file.profile == out.item.profile
         {
             out.status = DownloadStatus::Downloaded;
-            out.size_bytes = *size;
+            out.size_bytes = file.size_bytes;
             out.progress = 1.0;
             items.push(out);
             continue;
@@ -691,9 +804,9 @@ pub async fn request(
     state: &AppState,
     user: &crate::auth::User,
     device_id: i64,
-    kind: PlayableKind,
+    kind: DownloadKind,
     id: i64,
-) -> ApiResult<i64> {
+) -> ApiResult<Option<i64>> {
     let platform = download_device(state, user.id, device_id).await?;
     let (settings, av1) = load_settings(state, device_id, platform).await?;
     let inputs = load_inputs(state, user.id, device_id, &settings).await?;
@@ -703,6 +816,11 @@ pub async fn request(
         .ok_or_else(|| {
             ApiError::conflict("not_expected", "this item isn't in the device's downloads")
         })?;
+    if kind == DownloadKind::Book {
+        // The device no longer has it: it's offered again.
+        forget_download(state, device_id, kind, id).await?;
+        return Ok(None);
+    }
     let key = variant_key(state, &item, av1)
         .await?
         .ok_or_else(|| ApiError::conflict("unreadable_file", "the file hasn't been analyzed"))?;
@@ -753,7 +871,52 @@ pub async fn request(
         drop_unwanted_encodes(state).await?;
     }
     state.encoder.notify();
-    Ok(variant_id)
+    Ok(Some(variant_id))
+}
+
+async fn forget_download(
+    state: &AppState,
+    device_id: i64,
+    kind: DownloadKind,
+    id: i64,
+) -> ApiResult<()> {
+    sqlx::query(
+        "DELETE FROM device_downloads WHERE device_id = ? AND item_kind = ? AND item_id = ?",
+    )
+    .bind(device_id)
+    .bind(kind)
+    .bind(id)
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
+
+/// The device has a book, as its file was under `content_id`. One it no longer has to
+/// keep is forgotten at its next plan.
+pub async fn confirm_book(
+    state: &AppState,
+    device_id: i64,
+    id: i64,
+    content_id: &str,
+) -> ApiResult<()> {
+    let recorded = sqlx::query(
+        "INSERT INTO device_downloads (device_id, item_kind, item_id, profile, size_bytes,
+           downloaded_at, content_id)
+         SELECT ?1, 'book', id, 'max', size_bytes, ?3, ?4 FROM books WHERE id = ?2
+         ON CONFLICT (device_id, item_kind, item_id) DO UPDATE SET
+           size_bytes = excluded.size_bytes, downloaded_at = excluded.downloaded_at,
+           content_id = excluded.content_id",
+    )
+    .bind(device_id)
+    .bind(id)
+    .bind(now())
+    .bind(content_id)
+    .execute(&state.db)
+    .await?;
+    if recorded.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    Ok(())
 }
 
 /// The device has the file: once every requesting device has it, the cache copy goes.
@@ -832,7 +995,7 @@ pub async fn cancel(
     state: &AppState,
     user: &crate::auth::User,
     device_id: i64,
-    kind: PlayableKind,
+    kind: DownloadKind,
     id: i64,
 ) -> ApiResult<Vec<plan::Source>> {
     let platform = download_device(state, user.id, device_id).await?;
@@ -863,14 +1026,7 @@ pub async fn cancel(
     .execute(&state.db)
     .await?;
     drop_unwanted_encodes(state).await?;
-    sqlx::query(
-        "DELETE FROM device_downloads WHERE device_id = ? AND item_kind = ? AND item_id = ?",
-    )
-    .bind(device_id)
-    .bind(kind.as_str())
-    .bind(id)
-    .execute(&state.db)
-    .await?;
+    forget_download(state, device_id, kind, id).await?;
     Ok(removed)
 }
 
@@ -878,12 +1034,12 @@ async fn remove_source(
     state: &AppState,
     user_id: i64,
     device_id: i64,
-    kind: PlayableKind,
+    kind: DownloadKind,
     id: i64,
     source: plan::Source,
 ) -> ApiResult<()> {
     use plan::Source;
-    let episode: Option<(i64, i64)> = if kind == PlayableKind::Episode {
+    let episode: Option<(i64, i64)> = if kind == DownloadKind::Episode {
         sqlx::query_as("SELECT series_id, season_number FROM episodes WHERE id = ?")
             .bind(id)
             .fetch_optional(&state.db)
@@ -897,6 +1053,12 @@ async fn remove_source(
         )
         .bind(device_id)
         .bind(kind.as_str())
+        .bind(id),
+        (Source::Rolling, None) if kind == DownloadKind::Book => sqlx::query(
+            "DELETE FROM book_subscriptions WHERE device_id = ?
+             AND series_id = (SELECT series_id FROM books WHERE id = ?)",
+        )
+        .bind(device_id)
         .bind(id),
         (Source::Rolling, Some((series_id, _))) => sqlx::query(
             "DELETE FROM series_subscriptions WHERE device_id = ? AND series_id = ? AND mode = 'rolling'",

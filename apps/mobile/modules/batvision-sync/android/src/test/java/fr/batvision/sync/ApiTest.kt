@@ -27,5 +27,6 @@ class ApiTest {
     fun item(kind: String) = JSONObject().put("kind", kind).put("id", 3).put("profile", "max").put("status", "ready")
     assertNull(Api.parseEntry(item("trailer")))
     assertEquals("episode-3", Api.parseEntry(item("episode"))?.key)
+    assertEquals(2.5, Api.parseEntry(item("book").put("number", 2.5))?.number)
   }
 }

@@ -17,6 +17,7 @@ import { EmptyState, Loading, Poster, type PosterBadges, Screen } from "../../co
 import { VersionBanner } from "../../components/VersionBanner";
 import { HeaderButtons } from "../../components/Watchlist";
 import { imageUrl, type Schemas } from "../../lib/api";
+import { readingCard, shelfCard } from "../../lib/books";
 import { setMovieList } from "../../lib/browse";
 import { rowPosterWidth } from "../../lib/layout";
 import { homeQuery } from "../../lib/queries";
@@ -124,7 +125,9 @@ function PhoneHome() {
     !data.continue_watching.length &&
     !data.next_up.length &&
     !data.recent_movies.length &&
-    !data.recent_series.length;
+    !data.recent_series.length &&
+    !data.continue_reading.length &&
+    !data.recent_books.length;
   // The row the remote starts in, on a TV: the first one shown.
   const firstRow = (
     [
@@ -161,6 +164,10 @@ function PhoneHome() {
           title={t("home.nextUp")}
           first={firstRow === "next"}
           items={(data?.next_up ?? []).map(homeCard)}
+        />
+        <Row
+          title={t("home.continueReading")}
+          items={(data?.continue_reading ?? []).map((b) => readingCard(t, b))}
         />
         <Row
           title={t("home.recentMovies")}
@@ -203,6 +210,10 @@ function PhoneHome() {
               inWatchlist: s.in_watchlist,
             },
           }))}
+        />
+        <Row
+          title={t("home.recentBooks")}
+          items={(data?.recent_books ?? []).map((b) => shelfCard(t, b))}
         />
       </ScrollView>
     </Screen>

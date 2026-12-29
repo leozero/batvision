@@ -28,6 +28,8 @@ data class PlanEntry(
   val source: String? = null,
   /** The encoded file's identity: a partial file kept under another one is from another encode. */
   val contentId: String? = null,
+  /** A comic's volume. */
+  val number: Double? = null,
 ) {
   val key get() = itemKey(kind, id)
 }
@@ -54,6 +56,8 @@ sealed interface Action {
   data class Download(override val key: String, val entry: PlanEntry) : Action
 
   data class Confirm(override val key: String, val variantId: Long) : Action
+
+  data class ConfirmBook(override val key: String, val id: Long, val contentId: String) : Action
 }
 
 data class Decision(
@@ -76,8 +80,12 @@ fun itemKey(kind: String, id: Long) = "$kind-$id"
  * known size: it's requested only while there is room left.
  */
 object Planner {
-  /** The audio language doesn't matter: every track is in the file (D40). */
-  private fun matches(local: LocalRecord, entry: PlanEntry) = local.profile == entry.profile
+  /**
+   * The audio language doesn't matter: every track is in the file (D40). A book is the
+   * library's own file: replaced there, it's another one (D132).
+   */
+  private fun matches(local: LocalRecord, entry: PlanEntry) =
+    if (entry.kind == "book") local.contentId == entry.contentId else local.profile == entry.profile
 
   /** The first download still to do, in the plan's order; `skip` says which keys are settled. */
   fun nextDownload(actions: List<Action>, skip: (String) -> Boolean): Action.Download? =
@@ -109,6 +117,9 @@ object Planner {
         // The server forgot we have it (or the confirmation got lost).
         if (entry.status == "ready" && complete.variantId != null && entry.variantId == complete.variantId) {
           requests += Action.Confirm(key, complete.variantId)
+        }
+        if (entry.status == "ready" && entry.kind == "book" && entry.contentId != null) {
+          requests += Action.ConfirmBook(key, entry.id, entry.contentId)
         }
         continue
       }

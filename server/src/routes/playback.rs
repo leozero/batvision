@@ -832,7 +832,10 @@ pub async fn subtitle(
                 .ok_or(ApiError::NotFound)?;
             (format!("x{x}"), path, None, o)
         }
-        Grant::File { .. } | Grant::Variant { .. } | Grant::Trickplay { .. } => {
+        Grant::File { .. }
+        | Grant::Variant { .. }
+        | Grant::Trickplay { .. }
+        | Grant::Book { .. } => {
             return Err(ApiError::NotFound);
         }
     };

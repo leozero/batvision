@@ -6,6 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./books": "./src/books.ts",
+    "./epub": "./src/epub.ts",
     "./format": "./src/format.ts",
     "./languages": "./src/languages.ts",
     "./bytes": "./src/bytes.ts",
