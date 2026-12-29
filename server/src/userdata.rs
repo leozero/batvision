@@ -575,74 +575,6 @@ pub async fn next_up(db: &Db, user_id: i64, limit: usize) -> ApiResult<Vec<i64>>
     Ok(episodes)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reports_from_a_player_opened_before_another_watch_are_held() {
-        let record = ReportDecision::Record { took_over: false };
-        // Nothing stored yet, stored before D129, or last written by this device.
-        assert_eq!(decide_report(1, None, None, 5_000), record);
-        assert_eq!(decide_report(1, Some((None, 100)), None, 5_000), record);
-        assert_eq!(
-            decide_report(1, Some((Some(1), 100)), Some((50, None)), 5_000),
-            record
-        );
-        // Another device wrote before this player opened: this one saw it.
-        assert_eq!(
-            decide_report(1, Some((Some(2), 100)), Some((100, None)), 5_000),
-            record
-        );
-        // …or after: held from where it stands, also when its opening wasn't noted.
-        assert_eq!(
-            decide_report(1, Some((Some(2), 101)), Some((100, None)), 5_000),
-            ReportDecision::Hold { from_ms: 5_000 }
-        );
-        assert_eq!(
-            decide_report(1, Some((Some(2), 101)), None, 5_000),
-            ReportDecision::Hold { from_ms: 5_000 }
-        );
-        // Played on 30 s from there, it takes over; backwards, it stays held.
-        assert_eq!(
-            decide_report(1, Some((Some(2), 101)), Some((100, Some(5_000))), 34_000),
-            ReportDecision::Hold { from_ms: 5_000 }
-        );
-        assert_eq!(
-            decide_report(1, Some((Some(2), 101)), Some((100, Some(5_000))), 35_000),
-            ReportDecision::Record { took_over: true }
-        );
-        assert_eq!(
-            decide_report(1, Some((Some(2), 101)), Some((100, Some(5_000))), 1_000),
-            ReportDecision::Hold { from_ms: 5_000 }
-        );
-    }
-
-    #[test]
-    fn progress_outcomes() {
-        let hour = Some(3_600_000);
-        assert_eq!(progress_outcome(10_000, hour), ProgressOutcome::NotStarted);
-        assert_eq!(
-            progress_outcome(600_000, hour),
-            ProgressOutcome::Resume(600_000)
-        );
-        assert_eq!(
-            progress_outcome(3_240_000, hour),
-            ProgressOutcome::Played,
-            "90 %"
-        );
-        assert_eq!(
-            progress_outcome(3_239_999, hour),
-            ProgressOutcome::Resume(3_239_999)
-        );
-        assert_eq!(
-            progress_outcome(600_000, None),
-            ProgressOutcome::Resume(600_000),
-            "unknown duration"
-        );
-    }
-}
-
 /// One progress record made offline, uploaded when the device is back online.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct OfflineProgress {
@@ -742,4 +674,72 @@ pub async fn apply_offline(
         applied += 1;
     }
     Ok(applied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_from_a_player_opened_before_another_watch_are_held() {
+        let record = ReportDecision::Record { took_over: false };
+        // Nothing stored yet, stored before D129, or last written by this device.
+        assert_eq!(decide_report(1, None, None, 5_000), record);
+        assert_eq!(decide_report(1, Some((None, 100)), None, 5_000), record);
+        assert_eq!(
+            decide_report(1, Some((Some(1), 100)), Some((50, None)), 5_000),
+            record
+        );
+        // Another device wrote before this player opened: this one saw it.
+        assert_eq!(
+            decide_report(1, Some((Some(2), 100)), Some((100, None)), 5_000),
+            record
+        );
+        // …or after: held from where it stands, also when its opening wasn't noted.
+        assert_eq!(
+            decide_report(1, Some((Some(2), 101)), Some((100, None)), 5_000),
+            ReportDecision::Hold { from_ms: 5_000 }
+        );
+        assert_eq!(
+            decide_report(1, Some((Some(2), 101)), None, 5_000),
+            ReportDecision::Hold { from_ms: 5_000 }
+        );
+        // Played on 30 s from there, it takes over; backwards, it stays held.
+        assert_eq!(
+            decide_report(1, Some((Some(2), 101)), Some((100, Some(5_000))), 34_000),
+            ReportDecision::Hold { from_ms: 5_000 }
+        );
+        assert_eq!(
+            decide_report(1, Some((Some(2), 101)), Some((100, Some(5_000))), 35_000),
+            ReportDecision::Record { took_over: true }
+        );
+        assert_eq!(
+            decide_report(1, Some((Some(2), 101)), Some((100, Some(5_000))), 1_000),
+            ReportDecision::Hold { from_ms: 5_000 }
+        );
+    }
+
+    #[test]
+    fn progress_outcomes() {
+        let hour = Some(3_600_000);
+        assert_eq!(progress_outcome(10_000, hour), ProgressOutcome::NotStarted);
+        assert_eq!(
+            progress_outcome(600_000, hour),
+            ProgressOutcome::Resume(600_000)
+        );
+        assert_eq!(
+            progress_outcome(3_240_000, hour),
+            ProgressOutcome::Played,
+            "90 %"
+        );
+        assert_eq!(
+            progress_outcome(3_239_999, hour),
+            ProgressOutcome::Resume(3_239_999)
+        );
+        assert_eq!(
+            progress_outcome(600_000, None),
+            ProgressOutcome::Resume(600_000),
+            "unknown duration"
+        );
+    }
 }
