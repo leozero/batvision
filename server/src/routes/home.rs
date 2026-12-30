@@ -10,7 +10,10 @@ use utoipa::{IntoParams, ToSchema};
 
 use std::collections::HashMap;
 
-use super::library::{self, BrowseQuery, MovieSummary, SeriesSummary, SortOrder};
+use super::{
+    books::{self, BookSummary, ShelfItem},
+    library::{self, BrowseQuery, MovieSummary, SeriesSummary, SortOrder},
+};
 use crate::{
     AppState,
     auth::{CurrentDevice, User},
@@ -273,6 +276,9 @@ pub struct Home {
     pub recent_series: Vec<SeriesSummary>,
     /// Best TMDB ratings with enough votes to mean something (D76).
     pub top_rated_movies: Vec<MovieSummary>,
+    /// Books in progress, and the next volume of series (D130).
+    pub continue_reading: Vec<BookSummary>,
+    pub recent_books: Vec<ShelfItem>,
 }
 
 /// Votes a movie needs to enter the top-rated rail: fewer lets obscure titles in (D76).
@@ -333,6 +339,8 @@ pub async fn home(State(state): State<AppState>, current: CurrentDevice) -> ApiR
         },
     };
 
+    let (continue_reading, recent_books) = books::home_rows(&state, user.id).await?;
+
     Ok(Json(Home {
         hero,
         continue_watching,
@@ -340,6 +348,8 @@ pub async fn home(State(state): State<AppState>, current: CurrentDevice) -> ApiR
         recent_movies,
         recent_series,
         top_rated_movies,
+        continue_reading,
+        recent_books,
     }))
 }
 
@@ -354,9 +364,11 @@ pub struct SearchQuery {
 pub struct SearchResults {
     pub movies: Vec<MovieSummary>,
     pub series: Vec<SeriesSummary>,
+    pub books: Vec<ShelfItem>,
 }
 
-/// Finds movies and series whose title contains `q` (in any fetched language).
+/// Finds movies and series whose title contains `q` (in any fetched language), and books
+/// by title or author.
 #[utoipa::path(get, path = "/api/search", tag = "library", security(("bearer" = [])),
     params(SearchQuery), responses((status = 200, body = SearchResults)))]
 pub async fn search(
@@ -369,6 +381,7 @@ pub async fn search(
         return Ok(Json(SearchResults {
             movies: vec![],
             series: vec![],
+            books: vec![],
         }));
     }
     // Matched here, not with LIKE: SQLite only folds ASCII case, so "étoile" missed "Étoile".
@@ -410,7 +423,12 @@ pub async fn search(
     let series = library::query_series(&state, &current.user, &all, Some(&series_ids))
         .await?
         .items;
-    Ok(Json(SearchResults { movies, series }))
+    let books = books::search(&state, current.user.id, &needle).await?;
+    Ok(Json(SearchResults {
+        movies,
+        series,
+        books,
+    }))
 }
 
 // ---- Track preferences --------------------------------------------------------------------
@@ -540,7 +558,7 @@ pub async fn put_preferences(
 }
 
 /// Lower case without accents, to compare titles the way people type them.
-fn fold(text: &str) -> String {
+pub(super) fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars().flat_map(char::to_lowercase) {
         match c {
@@ -563,7 +581,7 @@ fn fold(text: &str) -> String {
 
 /// Ids of the 30 best titles containing `needle` (already folded): those starting
 /// with it first, then the others, each group in title order.
-fn matching(titles: Vec<(i64, Option<String>)>, needle: &str) -> Vec<i64> {
+pub(super) fn matching(titles: Vec<(i64, Option<String>)>, needle: &str) -> Vec<i64> {
     let mut found: Vec<(bool, String, i64)> = titles
         .into_iter()
         .filter_map(|(id, title)| {

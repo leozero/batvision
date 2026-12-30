@@ -261,6 +261,7 @@ final class Engine: NSObject {
         switch action {
         case let .request(_, kind, id): try await api.request(kind: kind, id: id)
         case let .confirm(_, variantId): try await api.confirm(variantId: variantId)
+        case let .confirmBook(_, id, contentId): try await api.confirmBook(id: id, contentId: contentId)
         case .download: break
         }
       } catch let ApiError.http(status, message) {
@@ -307,16 +308,29 @@ final class Engine: NSObject {
 
   /// Watched elsewhere since: bring the server's positions to the local copies.
   private func refreshPositions(_ api: Api) async {
-    let pending = store.pendingProgress()
-    for item in library.all() where item.complete {
-      if pending.contains(where: { $0.kind == item.kind && $0.id == item.id }) { continue }
-      guard let d = try? await api.detail(kind: item.kind, id: item.id) else { continue }
-      var updated = item
+    for item in library.all() where item.complete { try? await refreshPosition(api, item.key) }
+  }
+
+  private func refreshPosition(_ api: Api, _ key: String) async throws {
+    func waiting(_ item: StoredItem) -> Bool {
+      store.pendingProgress().contains { $0.kind == item.kind && $0.id == item.id }
+    }
+    guard let item = library.get(key), item.complete, !waiting(item) else { return }
+    let d = try await api.detail(kind: item.kind, id: item.id)
+    // Watched or read here while the server answered: that's the latest.
+    guard !waiting(item), library.get(key) == item else { return }
+    var updated = item
+    if item.kind == "book" {
+      updated.section = JSONValue.int(d, "section") ?? 0
+      updated.sectionProgress = JSONValue.double(d, "section_progress") ?? 0
+      updated.played = JSONValue.bool(d, "read")
+      updated.rightToLeft = JSONValue.bool(d, "right_to_left")
+    } else {
       updated.positionMs = JSONValue.int64(d, "position_ms") ?? 0
       updated.played = JSONValue.bool(d, "played")
-      updated.positionAt = now()
-      library.put(updated)
     }
+    updated.positionAt = now()
+    library.put(updated)
   }
 
   /// The server is encoding for us: look again shortly while the app is open, so the
@@ -388,7 +402,8 @@ final class Engine: NSObject {
       ))
     }
     // The phone keeps room for itself (photos, system updates): no download fills it up.
-    if let total = entry.sizeBytes,
+    // A book is unpacked next to its file, which then goes.
+    if let total = entry.sizeBytes.map({ entry.kind == "book" ? 2 * $0 : $0 }),
       let free = try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         .volumeAvailableCapacityForImportantUsage,
       free > 0, free < total + diskReserveBytes
@@ -460,6 +475,11 @@ final class Engine: NSObject {
     let dir = library.dir(key)
     let files = FileManager.default
     do {
+      if entry.kind == "book" {
+        try await finishBook(api, entry, stored, dir)
+        emit()
+        return
+      }
       var subtitles: [StoredSubtitle] = []
       for (i, sub) in entry.subtitles.enumerated() {
         guard let data = try await api.bytes(sub.url) else { throw ApiError.http(404, "subtitle gone") }
@@ -471,13 +491,7 @@ final class Engine: NSObject {
       let meta = detail != nil ? await fetchMeta(api, entry, detail!, dir) : stored.meta
       // Only a file of the announced size becomes the video: anything else is not it.
       let part = dir.appendingPathComponent(partialFile)
-      if let total = entry.sizeBytes,
-        let received = (try? files.attributesOfItem(atPath: part.path)[.size] as? NSNumber)??.int64Value,
-        received != total
-      {
-        try? files.removeItem(at: part)
-        throw ApiError.http(0, "downloaded \(received) bytes of \(total)")
-      }
+      try checkSize(part, entry.sizeBytes)
       let video = dir.appendingPathComponent(videoFile)
       try? files.removeItem(at: video)
       try files.moveItem(at: part, to: video)
@@ -513,17 +527,79 @@ final class Engine: NSObject {
     emit()
   }
 
+  private func checkSize(_ part: URL, _ total: Int64?) throws {
+    let files = FileManager.default
+    if let total,
+      let received = (try? files.attributesOfItem(atPath: part.path)[.size] as? NSNumber)??.int64Value,
+      received != total
+    {
+      try? files.removeItem(at: part)
+      throw ApiError.http(0, "downloaded \(received) bytes of \(total)")
+    }
+  }
+
+  /// Unpacks a downloaded book (D132): stopped at any point, it starts again from its file.
+  private func finishBook(_ api: Api, _ entry: PlanEntry, _ item: StoredItem, _ dir: URL) async throws {
+    let key = entry.key
+    let part = dir.appendingPathComponent(partialFile)
+    try checkSize(part, entry.sizeBytes)
+    let book = try await api.offlineBook(id: entry.id)
+    guard let contentId = item.contentId, JSONValue.string(book, "content_id") == contentId else {
+      // The next sync drops this file and downloads the new one.
+      throw BookError(message: "the book was replaced on the server")
+    }
+    var stored = item
+    if let path = entry.posterPath, let cover = try await api.bytes(path) {
+      try cover.write(to: dir.appendingPathComponent("poster.jpg"))
+      stored.meta.poster = "poster.jpg"
+    }
+    // Dropped by hand meanwhile (D74): its folder is gone, and mustn't come back.
+    struct Dropped: Error {}
+    let check = { [library] in if library.get(key) == nil { throw Dropped() } }
+    do {
+      let files = try BookFiles.parse(book["files"] as? [[String: Any]] ?? [])
+      try BookFiles.unpack(part, files, to: dir.appendingPathComponent(bookContent), check: check)
+      try JSONSerialization.data(withJSONObject: book).write(to: dir.appendingPathComponent(bookFile), options: .atomic)
+      try check()
+    } catch {
+      if library.get(key) != nil { throw error }
+      try? FileManager.default.removeItem(at: dir)
+      return
+    }
+    let open = book["open"] as? [String: Any] ?? [:]
+    stored.complete = true
+    // The size of its file, as the server counts it, not that of what was in it.
+    stored.sizeBytes = entry.sizeBytes ?? stored.sizeBytes
+    stored.section = JSONValue.int(open, "section") ?? 0
+    stored.sectionProgress = JSONValue.double(open, "section_progress") ?? 0
+    stored.played = JSONValue.bool(open["book"] as? [String: Any] ?? [:], "read")
+    stored.rightToLeft = JSONValue.bool(open, "right_to_left")
+    stored.positionAt = now()
+    stored.downloadedAt = now()
+    library.put(stored)
+    for file in [partialFile, resumeFile] { try? FileManager.default.removeItem(at: dir.appendingPathComponent(file)) }
+    locked {
+      failed.removeValue(forKey: key)
+      refreshed.remove(key)
+      retries = 0
+    }
+    log.info("downloaded \(key, privacy: .public)")
+    try? await api.confirmBook(id: entry.id, contentId: contentId)
+  }
+
   private func displayTitle(_ entry: PlanEntry) -> String {
     if entry.kind == "episode", let s = entry.seasonNumber, let e = entry.episodeNumber {
       return String(format: "%@ · S%02dE%02d", entry.title, s, e)
     }
+    if let number = entry.number { return "\(entry.title) · \(number.formatted(.number.locale(Locale(identifier: "en"))))" }
     return entry.title
   }
 
   private func metaFromPlan(_ entry: PlanEntry) -> StoredMeta {
     StoredMeta(
       title: entry.title, episodeTitle: entry.episodeTitle, seriesId: entry.seriesId,
-      seasonNumber: entry.seasonNumber, episodeNumber: entry.episodeNumber, durationMs: entry.durationMs
+      seasonNumber: entry.seasonNumber, episodeNumber: entry.episodeNumber, durationMs: entry.durationMs,
+      number: entry.number
     )
   }
 
@@ -619,6 +695,27 @@ final class Engine: NSObject {
       library.put(item)
     }
     store.addProgress(PendingProgress(kind: kind, id: id, positionMs: positionMs, played: played, at: now()))
+    flushSoon()
+  }
+
+  /// Where the reader is in a downloaded book (D132); `finished`: its last page was reached.
+  func reportBook(id: Int64, section: Int, sectionProgress: Double, finished: Bool) {
+    let key = itemKey("book", id)
+    if var item = library.get(key) {
+      if item.complete { playing.touch(key) }
+      // Finished, it opens at the start next time, as on the server.
+      item.section = finished ? 0 : section
+      item.sectionProgress = finished ? 0 : sectionProgress
+      item.played = item.played || finished
+      item.positionAt = now()
+      library.put(item)
+    }
+    store.addProgress(PendingProgress(
+      kind: "book", id: id, positionMs: 0, played: finished, at: now(), section: section, sectionProgress: sectionProgress))
+    flushSoon()
+  }
+
+  private func flushSoon() {
     let schedule = locked { () -> Bool in
       if flushScheduled { return false }
       flushScheduled = true
@@ -669,6 +766,30 @@ final class Engine: NSObject {
     ]
   }
 
+  /// A downloaded book: what the server said of it, where its files are, and the position.
+  func localBook(id: Int64) -> [String: Any]? {
+    guard let item = library.get(itemKey("book", id)), item.complete else { return nil }
+    playing.touch(item.key)
+    let dir = library.dir(item.key)
+    guard let book = try? String(contentsOf: dir.appendingPathComponent(bookFile), encoding: .utf8) else { return nil }
+    return [
+      "book": book,
+      "folder": dir.appendingPathComponent(bookContent, isDirectory: true).absoluteString,
+      "section": item.section ?? 0,
+      "sectionProgress": item.sectionProgress ?? 0,
+      "rightToLeft": item.rightToLeft ?? false,
+      "read": item.played,
+    ]
+  }
+
+  /// Read on another screen since the last sync: brings its position before it's opened.
+  func refreshBook(id: Int64) async throws {
+    guard signedIn else { return }
+    let api = try api()
+    try await flushProgress(api)
+    try await refreshPosition(api, itemKey("book", id))
+  }
+
   private func nextLocalEpisode(_ item: StoredItem) -> Int64? {
     guard item.kind == "episode", let seriesId = item.meta.seriesId else { return nil }
     // Specials (season 0) come after the regular seasons.
@@ -707,7 +828,7 @@ final class Engine: NSObject {
       "title": m.title, "episodeTitle": nn(m.episodeTitle), "seriesId": nn(m.seriesId),
       "seasonNumber": nn(m.seasonNumber), "episodeNumber": nn(m.episodeNumber), "year": nn(m.year),
       "overview": nn(m.overview), "poster": NSNull(), "backdrop": NSNull(), "still": NSNull(),
-      "durationMs": nn(m.durationMs),
+      "durationMs": nn(m.durationMs), "number": nn(m.number),
     ]
   }
 
@@ -774,12 +895,14 @@ final class Engine: NSObject {
     } else {
       meta = metaMap(StoredMeta(
         title: entry?.title ?? "", episodeTitle: entry?.episodeTitle, seriesId: entry?.seriesId,
-        seasonNumber: entry?.seasonNumber, episodeNumber: entry?.episodeNumber, durationMs: entry?.durationMs
+        seasonNumber: entry?.seasonNumber, episodeNumber: entry?.episodeNumber, durationMs: entry?.durationMs,
+        number: entry?.number
       ))
     }
     // The local picture once downloaded, the server's until then (in progress too).
     if meta["poster"] is NSNull, let posterPath = entry?.posterPath, let server = store.server {
-      meta["poster"] = "\(server)/api/images/w342\(posterPath)"
+      // A book's cover comes from the library (D132).
+      meta["poster"] = entry?.kind == "book" ? "\(server)\(posterPath)" : "\(server)/api/images/w342\(posterPath)"
     }
     let total: Int64? = stored?.complete == true ? stored?.sizeBytes : (now?.total ?? entry?.sizeBytes)
     return [

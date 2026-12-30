@@ -22,7 +22,7 @@ enum JSONValue {
 
 enum PlanParser {
   /// The kinds this engine downloads; a newer server may list others.
-  static let kinds: Set<String> = ["movie", "episode"]
+  static let kinds: Set<String> = ["movie", "episode", "book"]
 
   /// One item of `POST /api/downloads/plan`, or `nil` when it can't be used. A kind this
   /// version doesn't know is skipped: its key would stop the app at `Library.dir`.
@@ -55,7 +55,8 @@ enum PlanParser {
       durationMs: JSONValue.int64(o, "duration_ms"),
       error: JSONValue.string(o, "error"),
       source: JSONValue.string(o, "source"),
-      contentId: JSONValue.string(o, "content_id")
+      contentId: JSONValue.string(o, "content_id"),
+      number: JSONValue.double(o, "number")
     )
   }
 }

@@ -33,6 +33,8 @@ use crate::{
 pub enum LibraryKind {
     Movies,
     Series,
+    /// Comics and manga (CBZ), ebooks (EPUB).
+    Books,
 }
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
@@ -214,7 +216,19 @@ pub async fn delete_library(
             )
         };
     }
+    macro_rules! books_of_this_library {
+        ($table:literal) => {
+            concat!(
+                "DELETE FROM ",
+                $table,
+                " WHERE item_kind = 'book'
+                  AND item_id IN (SELECT id FROM books WHERE library_id = ?1)"
+            )
+        };
+    }
     for sql in [
+        books_of_this_library!("manual_downloads"),
+        books_of_this_library!("device_downloads"),
         of_this_library!("user_item_data"),
         of_this_library!("manual_downloads"),
         of_this_library!("device_downloads"),
@@ -308,6 +322,7 @@ pub async fn search_metadata(
     let results = match q.kind {
         LibraryKind::Movies => tmdb.search_movie(&q.query, q.year, language).await,
         LibraryKind::Series => tmdb.search_tv(&q.query, q.year, language).await,
+        LibraryKind::Books => Ok(Vec::new()),
     }
     .map_err(|e| ApiError::Upstream(e.to_string()))?;
     Ok(Json(

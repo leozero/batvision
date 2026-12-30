@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { Redirect, Tabs } from "expo-router";
-import { Bookmark, Download, Film, Home, Tv } from "lucide-react-native";
+import { Bookmark, BookOpen, Download, Film, Home, Tv } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
+import { Text } from "react-native";
 import { TvSidebar } from "../../components/TvSidebar";
 import { COLORS, Loading } from "../../components/ui";
 import { Unreachable } from "../../lib/api";
-import { meQuery } from "../../lib/queries";
+import { librariesQuery, meQuery } from "../../lib/queries";
 import { ui, uiScale } from "../../lib/scale";
 import { BatvisionSync } from "../../lib/sync";
 import { IS_TV } from "../../lib/tv";
@@ -18,6 +19,9 @@ function iconSize(size: number): number {
 export default function TabsLayout() {
   const { t } = useTranslation();
   const me = useQuery(meQuery);
+  // A TV doesn't show books (D131).
+  const libraries = useQuery({ ...librariesQuery, enabled: !IS_TV && !!me.data });
+  const books = !!libraries.data?.some((l) => l.kind === "books");
 
   if (me.error instanceof Unreachable) return <Redirect href="/offline" />;
   if (me.isPending) return <Loading />;
@@ -68,6 +72,16 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="books"
+        options={{
+          // Hidden, but still there for its links.
+          href: books ? undefined : null,
+          tabBarButtonTestID: "tab-books",
+          title: t("nav.books"),
+          tabBarIcon: ({ color, size }) => <BookOpen color={color} size={iconSize(size)} />,
+        }}
+      />
+      <Tabs.Screen
         name="watchlist"
         options={{
           tabBarButtonTestID: "tab-watchlist",
@@ -80,6 +94,27 @@ export default function TabsLayout() {
         options={{
           tabBarButtonTestID: "tab-downloads",
           title: t("nav.downloads"),
+          // The longest name, in a sixth of a phone's width: smaller rather than cut.
+          tabBarLabel: ({ color, position, children }) => (
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
+              style={
+                position === "below-icon"
+                  ? {
+                      color,
+                      fontSize: ui(10),
+                      alignSelf: "stretch",
+                      textAlign: "center",
+                      marginHorizontal: -5,
+                    }
+                  : { color, fontSize: ui(13), marginStart: 5, flexShrink: 1 }
+              }
+            >
+              {children}
+            </Text>
+          ),
           tabBarIcon: ({ color, size }) => <Download color={color} size={iconSize(size)} />,
         }}
       />

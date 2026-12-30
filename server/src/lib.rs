@@ -106,6 +106,19 @@ pub enum ResetAdmin {
         routes::library::season_episodes,
         routes::library::episode,
         routes::library::image,
+        routes::books::shelf,
+        routes::books::book_series,
+        routes::books::book,
+        routes::books::open,
+        routes::books::offline,
+        routes::books::downloaded,
+        routes::books::save_progress,
+        routes::books::set_book_read,
+        routes::books::set_series_read,
+        routes::books::set_direction,
+        routes::books::page,
+        routes::books::book_file,
+        routes::books::cover,
         routes::collections::collections,
         routes::collections::collection,
         routes::home::report_progress,
@@ -139,6 +152,8 @@ pub enum ResetAdmin {
         routes::downloads::remove_series_from_watchlist,
         routes::downloads::subscribe,
         routes::downloads::unsubscribe,
+        routes::downloads::subscribe_books,
+        routes::downloads::unsubscribe_books,
         routes::downloads::add_manual,
         routes::downloads::remove_manual,
         routes::downloads::encodes,
@@ -150,6 +165,7 @@ pub enum ResetAdmin {
         (name = "me", description = "The signed-in user's account"),
         (name = "admin", description = "Administration (admins with 2FA only)"),
         (name = "library", description = "Browsing movies and series"),
+        (name = "books", description = "Comics, manga and ebooks: browsing, reading, progress"),
         (name = "playback", description = "Playback, progress and watched state"),
         (name = "downloads", description = "Offline downloads: expected sets, watchlist, subscriptions"),
     )
@@ -319,7 +335,7 @@ fn header_layer(name: HeaderName, value: &'static str) -> SetResponseHeaderLayer
 }
 
 pub fn app(state: AppState) -> Router {
-    use routes::{admin, auth, collections, downloads, home, library, me, playback, system};
+    use routes::{admin, auth, books, collections, downloads, home, library, me, playback, system};
 
     let api = Router::new()
         .route("/health", get(system::health))
@@ -396,6 +412,31 @@ pub fn app(state: AppState) -> Router {
         )
         .route("/episodes/{id}", get(library::episode))
         .route("/images/{size}/{file}", get(library::image))
+        .route("/books", get(books::shelf))
+        .route("/books/series/{id}", get(books::book_series))
+        .route(
+            "/books/series/{id}/read",
+            axum::routing::put(books::set_series_read),
+        )
+        .route("/books/pages/{token}/{page}", get(books::page))
+        .route("/books/files/{token}/{*path}", get(books::book_file))
+        .route("/books/covers/{token}", get(books::cover))
+        .route("/books/{id}", get(books::book))
+        .route("/books/{id}/open", get(books::open))
+        .route("/books/{id}/offline", get(books::offline))
+        .route(
+            "/books/{id}/downloaded",
+            axum::routing::put(books::downloaded),
+        )
+        .route(
+            "/books/{id}/progress",
+            axum::routing::put(books::save_progress),
+        )
+        .route("/books/{id}/read", axum::routing::put(books::set_book_read))
+        .route(
+            "/books/{id}/direction",
+            axum::routing::put(books::set_direction),
+        )
         .route("/collections", get(collections::collections))
         .route("/collections/{id}", get(collections::collection))
         .route("/home", get(home::home))
@@ -425,6 +466,14 @@ pub fn app(state: AppState) -> Router {
                 .delete(downloads::remove_series_from_watchlist),
         )
         .route("/downloads/subscriptions", post(downloads::subscribe))
+        .route(
+            "/downloads/book-subscriptions",
+            post(downloads::subscribe_books),
+        )
+        .route(
+            "/downloads/book-subscriptions/{id}",
+            delete(downloads::unsubscribe_books),
+        )
         .route(
             "/downloads/subscriptions/{id}",
             delete(downloads::unsubscribe),

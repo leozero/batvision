@@ -70,6 +70,15 @@ public class BatvisionSyncModule: Module {
       Engine.shared.reportProgress(kind: kind, id: Int64(id), positionMs: Int64(positionMs), played: played)
     }
 
+    /// A book kept on this device, or `nil` (D132).
+    Function("localBook") { (id: Double) -> [String: Any]? in Engine.shared.localBook(id: Int64(id)) }
+
+    AsyncFunction("refreshBook") { (id: Double) in try await Engine.shared.refreshBook(id: Int64(id)) }
+
+    Function("reportBook") { (id: Double, section: Int, sectionProgress: Double, finished: Bool) in
+      Engine.shared.reportBook(id: Int64(id), section: section, sectionProgress: sectionProgress, finished: finished)
+    }
+
     Function("capabilities") { () -> [String: Any] in Self.capabilities() }
 
     /// How this device presents itself (D72): model, hardware AV1.

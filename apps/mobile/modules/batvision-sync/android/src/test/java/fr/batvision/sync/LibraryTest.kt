@@ -42,6 +42,26 @@ class LibraryTest {
   private fun keys(library: Library) = library.all().map { it.key }.sorted()
 
   @Test
+  fun `a book is there once unpacked, with its position`() {
+    val book = StoredItem(
+      "book-3", "book", 3, true, null, "max", null, 8, emptyList(), StoredMeta("Akira", number = 2.5),
+      0, true, 5, 1, "3-9", section = 12, sectionProgress = 0.25, rightToLeft = true,
+    )
+    val library = Library(a)
+    library.ensureDir("book-3")
+    library.put(book)
+    assertEquals("no file: forgotten", emptyList<String>(), keys(Library(a)))
+    File(a, "book-3/$BOOK").writeText("{}")
+    File(a, "book-3/$BOOK_CONTENT").mkdirs()
+    File(a, "book-3/$BOOK_CONTENT/0.jpg").writeText("p")
+    library.put(book)
+    assertEquals(book, Library(a).get("book-3"))
+    library.moveTo(b)
+    assertTrue(File(b, "book-3/$BOOK_CONTENT/0.jpg").exists())
+    assertEquals(book, Library(b).get("book-3"))
+  }
+
+  @Test
   fun `moves every item, then the manifest, and reports the bytes`() {
     video(a, 1)
     video(a, 2)

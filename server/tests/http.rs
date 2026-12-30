@@ -127,3 +127,20 @@ async fn every_openapi_ref_resolves() {
         );
     }
 }
+
+/// Two handlers with the same function name would get one operation id, and the generated
+/// client would mix up their types.
+#[tokio::test]
+async fn openapi_operation_ids_are_unique() {
+    let app = common::TestApp::new().await;
+    let (_, spec) = app.get("/api/openapi.json", None).await;
+    let mut seen = std::collections::HashMap::new();
+    for (path, methods) in spec["paths"].as_object().unwrap() {
+        for operation in methods.as_object().unwrap().values() {
+            let id = operation["operationId"].as_str().unwrap().to_owned();
+            if let Some(other) = seen.insert(id.clone(), path.clone()) {
+                panic!("{id} is both {other} and {path}");
+            }
+        }
+    }
+}

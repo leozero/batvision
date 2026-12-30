@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { defineConfig } from "@playwright/test";
+import { writeBooks } from "./e2e/book-fixtures";
 
 const port = 8421;
 const tmdbPort = 8422;
@@ -55,6 +56,9 @@ execFileSync("ffmpeg", [
   ...["-pix_fmt", "yuv420p", "-c:a", "aac"],
   join(dirname(heat), "Heat (1995) 360p.mkv"),
 ]);
+
+// A manga and a novel, for the reader.
+writeBooks(join(root, "media/Books"));
 
 /**
  * End-to-end tests run the real Rust server serving the built web app (`pnpm build` first),

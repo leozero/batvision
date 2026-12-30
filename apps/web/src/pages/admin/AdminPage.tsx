@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
+  BookOpen,
   Check,
   Copy,
   Cpu,
@@ -105,7 +106,7 @@ function ScanBadge({
   kind,
 }: {
   status?: Schemas["ScanStatus"];
-  kind: "movies" | "series";
+  kind: Schemas["LibraryKind"];
 }) {
   const { t } = useTranslation();
   if (!status) return null;
@@ -124,7 +125,9 @@ function ScanBadge({
     <span className="text-xs text-faint">
       {kind === "movies"
         ? t("admin.scanReportMovies", { count: r.movies })
-        : `${t("admin.scanReportSeries", { count: r.series })} · ${t("detail.episodeCount", { count: r.episodes })}`}
+        : kind === "books"
+          ? t("admin.scanReportBooks", { count: r.books })
+          : `${t("admin.scanReportSeries", { count: r.series })} · ${t("detail.episodeCount", { count: r.episodes })}`}
       {r.metadata_skipped ? ` · ${t("admin.noTmdb")}` : ""}
       {r.probe_errors ? ` · ${t("admin.probeErrors", { count: r.probe_errors })}` : ""}
     </span>
@@ -138,7 +141,7 @@ function LibrariesCard() {
   const { data: scans } = useQuery(scansQuery);
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
-  const [kind, setKind] = useState<"movies" | "series">("movies");
+  const [kind, setKind] = useState<Schemas["LibraryKind"]>("movies");
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["admin"] });
     invalidateLibrary(qc);
@@ -172,7 +175,7 @@ function LibrariesCard() {
         <ul className="divide-y divide-line">
           <AnimatePresence initial={false}>
             {libraries?.map((lib) => {
-              const Icon = lib.kind === "movies" ? Film : Tv;
+              const Icon = { movies: Film, series: Tv, books: BookOpen }[lib.kind];
               const status = scans?.find((s) => s.library_id === lib.id);
               return (
                 <motion.li
@@ -243,9 +246,13 @@ function LibrariesCard() {
             />
           </Field>
           <Field label={t("admin.libraryKind")}>
-            <Select value={kind} onChange={(e) => setKind(e.target.value as "movies" | "series")}>
+            <Select
+              value={kind}
+              onChange={(e) => setKind(e.target.value as Schemas["LibraryKind"])}
+            >
               <option value="movies">{t("nav.movies")}</option>
               <option value="series">{t("nav.series")}</option>
+              <option value="books">{t("nav.books")}</option>
             </Select>
           </Field>
           <div className="sm:col-span-3">

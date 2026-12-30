@@ -374,6 +374,148 @@ test("search finds titles", async () => {
   await expect(page.getByRole("link", { name: /^Heat/ })).toHaveCount(0);
 });
 
+/** Books are read in an iframe: what's on screen, and where the text is. */
+const bookText = (selector: string) =>
+  page.frameLocator('[data-testid="reader"] iframe').locator(selector);
+const position = () => page.getByTestId("reader-position");
+/** The pages of a comic on screen, from left to right. */
+const comicPages = () =>
+  page
+    .getByTestId("reader")
+    .locator("img[data-page]")
+    .evaluateAll((images) =>
+      (images as HTMLImageElement[]).map((i) => (i.naturalWidth ? i.dataset.page : "?")),
+    );
+
+test("a books library shows its series and lone books", async () => {
+  await expect(page.getByRole("link", { name: "Livres" })).toHaveCount(0);
+  await page.goto("/admin?tab=libraries");
+  await page.getByLabel("Nom").fill("Lecture");
+  await page.getByLabel("Dossier").fill("Books");
+  await page.getByLabel("Type").selectOption("books");
+  await page.getByRole("button", { name: "Ajouter une bibliothèque" }).click();
+  await expect(page.getByText("/media/Books")).toBeVisible();
+  await expect(page.getByText(/3 livres/)).toBeVisible();
+
+  await page.getByRole("link", { name: "Livres" }).click();
+  await expect(page.getByText("2 titres")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Le Phare/ })).toBeVisible();
+  await page.getByRole("link", { name: /Akira/ }).click();
+  await expect(page.getByRole("heading", { name: "Akira" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Tome 2/ })).toBeVisible();
+});
+
+test("a manga reads from right to left, two pages at a time, and resumes", async () => {
+  await page.getByRole("link", { name: "Lire le tome 1" }).click();
+  await expect(position()).toHaveText("1 / 6");
+  // The cover alone, then pages 2 and 3, the second one on the left.
+  await expect.poll(comicPages).toEqual(["0"]);
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(comicPages).toEqual(["2", "1"]);
+  // The arrows still turn the pages once the settings are closed.
+  await page.getByRole("button", { name: "Afficher ou masquer" }).click();
+  await page.getByRole("button", { name: "Réglages de lecture" }).click();
+  await page.getByRole("button", { name: "Une page" }).click();
+  await expect.poll(comicPages).toEqual(["1"]);
+  await page.getByRole("button", { name: "Auto", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(comicPages).toEqual(["0"]);
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(comicPages).toEqual(["2", "1"]);
+  // The left side of the screen goes on; the double page takes it all.
+  await page.mouse.click(80, 450);
+  await expect.poll(comicPages).toEqual(["3"]);
+  const saved = page.waitForResponse((r) => r.url().endsWith("/progress") && r.ok());
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(comicPages).toEqual(["5", "4"]);
+  await page.keyboard.press("ArrowRight");
+  await saved;
+
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Continuer à lire" })).toBeVisible();
+  await page
+    .getByRole("link", { name: /Akira · Tome 1/ })
+    .first()
+    .click();
+  await expect.poll(comicPages).toEqual(["3"]);
+
+  // Past the last page: read, and the next volume is offered.
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await page.getByTestId("reader-end").getByRole("link", { name: "Tome suivant" }).click();
+  await expect(position()).toHaveText("1 / 1");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("link", { name: "Lire le tome 2" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /non lu : Tome 1/ })).toBeAttached();
+});
+
+test("an ebook turns its pages, follows its links and runs nothing", async () => {
+  const violations: string[] = [];
+  page.on("pageerror", (e) => violations.push(e.message));
+  await page.goto("/books");
+  await page.getByRole("link", { name: /Le Phare/ }).click();
+  await page.getByRole("link", { name: "Lire", exact: true }).click();
+  await expect(bookText("h1")).toHaveText("Le départ");
+  await expect(page).toHaveTitle(/^Le Phare/);
+  // Its style sheet and pictures load; its script is gone.
+  await expect(bookText("h1")).toHaveCSS("letter-spacing", "7px");
+  await expect
+    .poll(() => bookText("img").evaluate((i) => (i as HTMLImageElement).naturalWidth))
+    .toBe(600);
+  await expect(bookText("script")).toHaveCount(0);
+
+  await page.keyboard.press("ArrowRight");
+  await expect(bookText("h1")).not.toBeInViewport();
+  await page.keyboard.press("ArrowLeft");
+  await expect(bookText("h1")).toBeInViewport();
+
+  // A link to a note in the next chapter, clicked through the page.
+  const link = await bookText("a").boundingBox();
+  if (!link) throw new Error("no link");
+  await page.mouse.click(link.x + link.width / 2, link.y + link.height / 2);
+  await expect(bookText("#note")).toBeInViewport();
+  const place = await position().textContent();
+
+  // Reopened, the book is where it was left.
+  await page.waitForResponse(
+    (r) => r.url().endsWith("/progress") && r.request().postDataJSON().section === 1,
+  );
+  await page.reload();
+  await expect(bookText("h1")).toHaveText("Le retour");
+  await expect(position()).toHaveText(place ?? "");
+
+  // A page turned right before leaving counts too.
+  const id = page.url().split("/").pop();
+  const saved = async () => (await (await page.request.get(`/api/books/${id}`)).json()).progress;
+  const before = await saved();
+  await page.keyboard.press("ArrowRight");
+  await page.goto("/books");
+  await expect.poll(saved).toBeGreaterThan(before);
+  await page.goBack();
+
+  await page.getByRole("button", { name: "Sommaire" }).click();
+  await page.getByRole("button", { name: "Le départ" }).click();
+  await expect(bookText("h1")).toHaveText("Le départ");
+  await expect(bookText("h1")).toBeInViewport();
+
+  // Scrolling instead of pages.
+  await page.getByRole("button", { name: "Réglages" }).click();
+  await page.getByRole("button", { name: "Défilement" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Chapitre suivant" })).toBeAttached();
+  await page.getByRole("button", { name: "Chapitre suivant" }).click();
+  await expect(bookText("h1")).toHaveText("Le retour");
+  expect(violations).toEqual([]);
+  await page.keyboard.press("Escape");
+});
+
+test("search finds books", async () => {
+  await page.goto("/search");
+  await page.getByPlaceholder("Films, séries, livres…").fill("verne");
+  await expect(page.getByRole("link", { name: /Le Phare/ })).toBeVisible();
+});
+
 test("invitation link creates an account", async ({ browser }) => {
   await page.goto("/admin?tab=users");
   await page.getByRole("button", { name: "Créer un lien d'invitation" }).click();

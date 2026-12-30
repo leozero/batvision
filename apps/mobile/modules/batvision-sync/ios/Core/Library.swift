@@ -5,6 +5,10 @@ let videoFile = "video.mp4"
 let partialFile = "video.mp4.part"
 /// What iOS needs to resume an interrupted download.
 let resumeFile = "video.resume"
+/// A book, unpacked: what the server says of it, written once its files are all there (D132).
+let bookFile = "book.json"
+/// Its pages or files.
+let bookContent = "content"
 private let manifestFile = "batvision.json"
 
 struct StoredSubtitle: Codable, Equatable {
@@ -26,6 +30,8 @@ struct StoredMeta: Codable, Equatable {
   var backdrop: String? = nil
   var still: String? = nil
   var durationMs: Int64? = nil
+  /// A comic's volume; its own title, or an ebook's author, is in `episodeTitle`.
+  var number: Double? = nil
 }
 
 struct StoredItem: Codable, Equatable {
@@ -47,6 +53,10 @@ struct StoredItem: Codable, Equatable {
   var downloadedAt: Int64?
   /// The plan's `content_id` of the file this was downloaded from.
   var contentId: String? = nil
+  /// Books: the page or document, and how far in it. `played` says it was read once.
+  var section: Int? = nil
+  var sectionProgress: Double? = nil
+  var rightToLeft: Bool? = nil
 }
 
 private struct Manifest: Codable {
@@ -74,7 +84,7 @@ final class Library {
     // Forget items whose files are gone. A download in progress lives in iOS's own
     // folder until it finishes: its item folder is enough.
     items.removeAll { item in
-      let path = item.complete ? dirUnlocked(item.key).appendingPathComponent(videoFile) : dirUnlocked(item.key)
+      let path = item.complete ? dirUnlocked(item.key).appendingPathComponent(item.kind == "book" ? bookFile : videoFile) : dirUnlocked(item.key)
       return !files.fileExists(atPath: path.path)
     }
   }
@@ -105,7 +115,7 @@ final class Library {
   }
 
   static func validKey(_ key: String) -> Bool {
-    key.range(of: #"^(movie|episode)-\d+$"#, options: .regularExpression) != nil
+    key.range(of: #"^(movie|episode|book)-\d+$"#, options: .regularExpression) != nil
   }
 
   private func dirUnlocked(_ key: String) -> URL {
@@ -131,7 +141,7 @@ final class Library {
     save()
   }
 
-  /// Bytes on disk for each item, as the planner wants them, in the library's order.
+  /// Bytes for each item (for a book, those of its file), as the planner wants them, in the library's order.
   /// A download in progress counts for nothing until iOS hands the file over.
   func records() -> [LocalRecord] {
     all().map { item in

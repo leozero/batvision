@@ -37,7 +37,31 @@ class PlannerTest {
       is Action.Request -> "request:${it.key}"
       is Action.Download -> "download:${it.key}"
       is Action.Confirm -> "confirm:${it.key}"
+      is Action.ConfirmBook -> "confirm:${it.key}:${it.contentId}"
     }
+  }
+
+  /** A book goes by its file, not by its profile (D132). */
+  @Test
+  fun `a book replaced on the server is downloaded again`() {
+    fun book(status: String, contentId: String) =
+      entry(1, status, sizeBytes = gb).copy(kind = "book", variantId = null, contentId = contentId, url = "/b")
+    val have = mapOf("book-1" to LocalRecord("book-1", true, null, "max", null, gb, "1-5"))
+
+    val same = Planner.decide(listOf(book("ready", "1-5")), have, null)
+    assertEquals(listOf("confirm:book-1:1-5"), same.steps())
+    assertEquals(emptyList<String>(), same.remove)
+    assertEquals(emptyList<String>(), Planner.decide(listOf(book("downloaded", "1-5")), have, null).steps())
+    assertEquals(emptyList<String>(), Planner.decide(listOf(book("unavailable", "1-5")), have, null).remove)
+
+    val other = Planner.decide(listOf(book("ready", "1-9")), have, null)
+    assertEquals(listOf("download:book-1"), other.steps())
+    assertEquals(listOf("book-1"), other.remove)
+
+    val lost = Planner.decide(listOf(book("downloaded", "1-5")), emptyMap(), null)
+    assertEquals(listOf("request:book-1"), lost.steps())
+    val half = mapOf("book-1" to LocalRecord("book-1", false, null, "max", null, 5, "1-5"))
+    assertEquals(emptyList<String>(), Planner.decide(listOf(book("ready", "1-5")), half, null).remove)
   }
 
   @Test

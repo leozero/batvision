@@ -73,6 +73,15 @@ class BatvisionSyncModule : Module() {
       engine.reportProgress(kind, id, positionMs.toLong(), played)
     }
 
+    /** A book kept on this phone, or `null` (D132). */
+    Function("localBook") { id: Long -> engine.localBook(id) }
+
+    AsyncFunction("refreshBook") Coroutine { id: Long -> engine.refreshBook(id) }
+
+    Function("reportBook") { id: Long, section: Int, sectionProgress: Double, finished: Boolean ->
+      engine.reportBook(id, section, sectionProgress, finished)
+    }
+
     Function("capabilities") { capabilities() }
 
     /** Where the video's sound can go, and the output chosen for it (D126). */

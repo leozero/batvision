@@ -472,6 +472,224 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["shelf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/covers/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The cover, as a JPEG 480 pixels wide at most, made the first time and kept in the cache. */
+        get: operations["cover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/files/{token}/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A file inside an EPUB: a document, an image, a style, a font. */
+        get: operations["book_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/pages/{token}/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A page of a CBZ, from 0. */
+        get: operations["page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/series/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["book_series"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/series/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Marks every book of a series as (un)read. */
+        put: operations["set_series_read"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["book"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}/direction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Picks the reading direction, for the caller: of the whole series when there is one. */
+        put: operations["set_direction"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}/downloaded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** This device has the book. */
+        put: operations["downloaded"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}/offline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["offline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["open"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Saves where the caller is in a book. Finishing it marks it read, and the next time it
+         *     opens at the start.
+         */
+        put: operations["save_progress"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_book_read"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/collections": {
         parameters: {
             query?: never;
@@ -504,6 +722,42 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/downloads/book-subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keeps the next volumes of a series on a phone or a tablet (D133). Asked again, the
+         *     new count replaces the old one.
+         */
+        post: operations["subscribe_books"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/downloads/book-subscriptions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["unsubscribe_books"];
         options?: never;
         head?: never;
         patch?: never;
@@ -569,7 +823,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** An encoded file (video or subtitle), with Range support to resume downloads. */
+        /**
+         * An encoded file (video or subtitle), or a book as it is in the library, with Range
+         *     support to resume downloads.
+         */
         get: operations["file"];
         put?: never;
         post?: never;
@@ -1087,7 +1344,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Finds movies and series whose title contains `q` (in any fetched language). */
+        /**
+         * Finds movies and series whose title contains `q` (in any fetched language), and books
+         *     by title or author.
+         */
         get: operations["search"];
         put?: never;
         post?: never;
@@ -1317,6 +1577,101 @@ export interface components {
         BatchResult: {
             applied: number;
         };
+        BookDetail: components["schemas"]["BookSummary"] & {
+            language?: string | null;
+            right_to_left: boolean;
+            /**
+             * Format: int64
+             * @description Where the caller is: page of a CBZ or document of an EPUB, and how far in it.
+             */
+            section: number;
+            /** Format: double */
+            section_progress: number;
+            /** Format: int64 */
+            size_bytes: number;
+            summary?: string | null;
+        };
+        /** @enum {string} */
+        BookKind: "cbz" | "epub";
+        /** @enum {string} */
+        BookProblem: "protected" | "unreadable";
+        BookProgress: {
+            /** Format: double */
+            progress: number;
+            read: boolean;
+        };
+        BookProgressRequest: {
+            /** @description The last page of the book is on screen. */
+            finished?: boolean;
+            /** @description The page (CBZ: the last one on screen) or document (EPUB) being read. */
+            section: number;
+            /**
+             * Format: double
+             * @description How far in the document, 0 to 1. Ignored for a CBZ.
+             */
+            section_progress?: number;
+        };
+        BookSeriesDetail: {
+            author?: string | null;
+            /** @description In reading order. */
+            books: components["schemas"]["BookSummary"][];
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description The book to go on with: the one in progress, else the first unread, else the first.
+             */
+            next_id?: number | null;
+            summary?: string | null;
+            title: string;
+        };
+        BookSubscriptionInfo: {
+            /**
+             * Format: int64
+             * @description Unread volumes kept, `null` for all the next ones.
+             */
+            count?: number | null;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            series_id: number;
+            series_title: string;
+        };
+        BookSummary: {
+            /** Format: int64 */
+            added_at: number;
+            author?: string | null;
+            /** @description Signed; changes when the file does. */
+            cover_url: string;
+            format: components["schemas"]["BookKind"];
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: double
+             * @description Volume or issue number.
+             */
+            number?: number | null;
+            /**
+             * Format: int64
+             * @description Pages of a CBZ. `None` until the file has been read.
+             */
+            page_count?: number | null;
+            problem?: components["schemas"]["BookProblem"] | null;
+            /**
+             * Format: double
+             * @description How far the caller is, 0 to 1 (0 if not started or finished).
+             */
+            progress: number;
+            read: boolean;
+            /** Format: int64 */
+            series_id?: number | null;
+            series_title?: string | null;
+            /** @description A comic's own title, when it says one. */
+            subtitle?: string | null;
+            title: string;
+            /** Format: int64 */
+            year?: number | null;
+        };
         Cancelled: {
             /**
              * @description What no longer asks for the item: a manual download, a subscription of this
@@ -1419,6 +1774,7 @@ export interface components {
             id: number;
         };
         DeviceDownloads: {
+            book_subscriptions: components["schemas"]["BookSubscriptionInfo"][];
             /** Format: int64 */
             id: number;
             items: components["schemas"]["PlanItem"][];
@@ -1469,6 +1825,14 @@ export interface components {
             name: string;
             platform: components["schemas"]["Platform"];
         };
+        DirectionRequest: {
+            right_to_left: boolean;
+        };
+        /**
+         * @description What a device can keep: what plays, and books (D132).
+         * @enum {string}
+         */
+        DownloadKind: "movie" | "episode" | "book";
         DownloadPlan: {
             /** @description In priority order: keep the longest prefix that fits the quota, delete the rest. */
             items: components["schemas"]["PlanItem"][];
@@ -1476,6 +1840,10 @@ export interface components {
         };
         /** @enum {string} */
         DownloadStatus: "not_requested" | "queued" | "encoding" | "ready" | "failed" | "downloaded" | "unavailable";
+        DownloadedRequest: {
+            /** @description The file it has, from the download plan. */
+            content_id: string;
+        };
         DownloadsOverview: {
             /** @description The user's devices able to download (apps, not browsers). */
             devices: components["schemas"]["DeviceDownloads"][];
@@ -1547,6 +1915,13 @@ export interface components {
             still_path?: string | null;
             title?: string | null;
         };
+        EpubContent: {
+            /** @description Signed URLs of the documents, in reading order. Their links are relative to them. */
+            documents: string[];
+            /** @description Size of each document, to tell how far in the book it is. */
+            sizes: number[];
+            toc: components["schemas"]["TocEntry"][];
+        };
         /**
          * @description Error body returned by every endpoint. `code` is stable and meant for clients;
          *     `message` is for humans and logs.
@@ -1561,7 +1936,7 @@ export interface components {
             id: number;
             /** Format: int64 */
             keep_until?: number | null;
-            kind: components["schemas"]["PlayableKind"];
+            kind: components["schemas"]["DownloadKind"];
             profile: components["schemas"]["Profile"];
             source: components["schemas"]["Source"];
             /** @description Watched: kept until `keep_until`, and the first to go when space runs out. */
@@ -1600,9 +1975,12 @@ export interface components {
             version: string;
         };
         Home: {
+            /** @description Books in progress, and the next volume of series (D130). */
+            continue_reading: components["schemas"]["BookSummary"][];
             continue_watching: components["schemas"]["HomeItem"][];
             hero?: components["schemas"]["HomeItem"] | null;
             next_up: components["schemas"]["HomeItem"][];
+            recent_books: components["schemas"]["ShelfItem"][];
             recent_movies: components["schemas"]["MovieSummary"][];
             recent_series: components["schemas"]["SeriesSummary"][];
             /** @description Best TMDB ratings with enough votes to mean something (D76). */
@@ -1661,7 +2039,7 @@ export interface components {
         ItemRef: {
             /** Format: int64 */
             id: number;
-            kind: components["schemas"]["PlayableKind"];
+            kind: components["schemas"]["DownloadKind"];
         };
         /** @description Where an item comes from on disk, to tell what it really is before identifying it. */
         ItemSource: {
@@ -1679,7 +2057,7 @@ export interface components {
             path: string;
         };
         /** @enum {string} */
-        LibraryKind: "movies" | "series";
+        LibraryKind: "movies" | "series" | "books";
         LibrarySummary: {
             /** Format: int64 */
             id: number;
@@ -1706,7 +2084,10 @@ export interface components {
             /** Format: int64 */
             item_id: number;
             kind: string;
+            /** Format: double */
+            number?: number | null;
             profile?: components["schemas"]["Profile"] | null;
+            /** @description Of the series, for a volume: `number` says which. */
             title: string;
         };
         ManualRequest: {
@@ -1715,7 +2096,7 @@ export interface components {
             device_id: number;
             /** Format: int64 */
             id: number;
-            kind: components["schemas"]["PlayableKind"];
+            kind: components["schemas"]["DownloadKind"];
             profile?: components["schemas"]["Profile"] | null;
         };
         /** @enum {string} */
@@ -1815,6 +2196,15 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        /** @description What a device keeps with the file, to read it without the server. */
+        OfflineBook: {
+            /** @description The file this describes, as in the download plan. */
+            content_id: string;
+            /** @description Where each file is in the archive. CBZ: the pages, in order. */
+            files: components["schemas"]["PackedFile"][];
+            /** @description `pages_url` is `null`, and an EPUB's documents are paths from its root. */
+            open: components["schemas"]["OpenBook"];
+        };
         /** @description One progress record made offline, uploaded when the device is back online. */
         OfflineProgress: {
             /**
@@ -1824,14 +2214,73 @@ export interface components {
             at: number;
             /** Format: int64 */
             id: number;
-            kind: components["schemas"]["PlayableKind"];
+            kind: components["schemas"]["DownloadKind"];
+            /** @description Watched, or read, to the end. */
             played: boolean;
+            /**
+             * Format: int64
+             * @description Films and episodes.
+             */
+            position_ms?: number;
+            /** @description Books: the page or document, and how far in it, as in `BookProgressRequest`. */
+            section?: number;
+            /** Format: double */
+            section_progress?: number;
+        };
+        /** @description Everything a reader needs to show a book. */
+        OpenBook: {
+            book: components["schemas"]["BookSummary"];
+            epub?: components["schemas"]["EpubContent"] | null;
             /** Format: int64 */
-            position_ms: number;
+            next_id?: number | null;
+            pages: components["schemas"]["PageSize"][];
+            /** @description CBZ: page `n` (from 0) is at `{pages_url}/{n}`. */
+            pages_url?: string | null;
+            /** Format: int64 */
+            previous_id?: number | null;
+            /** @description The caller's choice, else what the file says. */
+            right_to_left: boolean;
+            /**
+             * Format: int64
+             * @description Where the caller is: page of a CBZ or document of an EPUB, and how far in it.
+             */
+            section: number;
+            /** Format: double */
+            section_progress: number;
+        };
+        /**
+         * @description Where a file is in the archive: enough for a phone to take it out of its copy without
+         *     knowing zip archives (D132).
+         */
+        PackedFile: {
+            /** @description Compressed with "deflate"; stored as it is otherwise. */
+            deflated: boolean;
+            /** @description The name to give it on disk: a number and an extension, never the archive's own. */
+            name: string;
+            /**
+             * Format: int64
+             * @description The bytes it takes there.
+             */
+            packed: number;
+            /** @description Its path in the archive. */
+            path: string;
+            /** Format: int64 */
+            size: number;
+            /**
+             * Format: int64
+             * @description Its first byte in the archive.
+             */
+            start: number;
+        };
+        PageSize: {
+            /** Format: int32 */
+            height: number;
+            /** Format: int32 */
+            width: number;
         };
         PlanItem: components["schemas"]["ExpectedItem"] & {
             /**
-             * @description The encoded file's identity. A variant id alone can come back for another encode
+             * @description The file's identity. A variant id alone can come back for another encode
              *     (a file replaced, its versions deleted): a partial download kept under another
              *     value is from a different file and must start over.
              */
@@ -1840,8 +2289,15 @@ export interface components {
             duration_ms?: number | null;
             /** Format: int64 */
             episode_number?: number | null;
+            /** @description An episode's title, a comic's own, or an ebook's author. */
             episode_title?: string | null;
             error?: string | null;
+            /**
+             * Format: double
+             * @description A comic's volume.
+             */
+            number?: number | null;
+            /** @description On TMDB; for a book, the address of its cover on this server. */
             poster_path?: string | null;
             /**
              * Format: double
@@ -1856,10 +2312,13 @@ export interface components {
             size_bytes?: number | null;
             status: components["schemas"]["DownloadStatus"];
             subtitles: components["schemas"]["SubtitleFile"][];
-            /** @description Movie title, or series title for an episode. */
+            /** @description Movie title, series title for an episode or a comic's volume, title of an ebook. */
             title: string;
             url?: string | null;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description `None` for a book: the device downloads the library's own file (D132).
+             */
             variant_id?: number | null;
         };
         PlanRequest: {
@@ -2078,12 +2537,16 @@ export interface components {
             code: string;
         };
         Requested: {
-            /** Format: int64 */
-            variant_id: number;
+            /**
+             * Format: int64
+             * @description `null` for a book: it needs no preparation (D132).
+             */
+            variant_id?: number | null;
         };
         /** @enum {string} */
         Role: "admin" | "user";
         ScanReport: {
+            books: number;
             episodes: number;
             files_probed: number;
             metadata_errors: number;
@@ -2111,6 +2574,7 @@ export interface components {
             started_at?: number | null;
         };
         SearchResults: {
+            books: components["schemas"]["ShelfItem"][];
             movies: components["schemas"]["MovieSummary"][];
             series: components["schemas"]["SeriesSummary"][];
         };
@@ -2185,6 +2649,9 @@ export interface components {
         SetPlayedRequest: {
             played: boolean;
         };
+        SetReadRequest: {
+            read: boolean;
+        };
         SetupRequest: {
             device: components["schemas"]["DeviceInfo"];
             password: string;
@@ -2196,6 +2663,42 @@ export interface components {
             /** @description True while no account exists: the first admin must be created with the setup token. */
             needed: boolean;
         };
+        /** @description A series of books, or a book without one: what the books page shows. */
+        ShelfItem: {
+            /**
+             * Format: int64
+             * @description When the latest book was added.
+             */
+            added_at: number;
+            author?: string | null;
+            /** @description 1 for a book. */
+            book_count: number;
+            cover_url: string;
+            /**
+             * Format: int64
+             * @description Of the series, or of the book.
+             */
+            id: number;
+            kind: components["schemas"]["ShelfKind"];
+            /**
+             * Format: double
+             * @description For a book alone: its number, if its name has one.
+             */
+            number?: number | null;
+            /**
+             * Format: double
+             * @description How far in the book, or 0 for a series.
+             */
+            progress: number;
+            title: string;
+            unread_count: number;
+        };
+        /** @enum {string} */
+        ShelfKind: "series" | "book";
+        ShelfPage: {
+            items: components["schemas"]["ShelfItem"][];
+            total: number;
+        };
         /** @enum {string} */
         Source: "rolling" | "season" | "manual" | "watchlist";
         StopRequest: {
@@ -2203,6 +2706,19 @@ export interface components {
         };
         /** @enum {string} */
         Storage: "internal" | "sd";
+        SubscribeBooksRequest: {
+            /** @description Every unread volume, until the end of the series; `count` is ignored. */
+            all?: boolean;
+            /**
+             * Format: int64
+             * @description Number of unread volumes to keep (1 to 20).
+             */
+            count?: number | null;
+            /** Format: int64 */
+            device_id: number;
+            /** Format: int64 */
+            series_id: number;
+        };
         SubscribeRequest: {
             /** @description rolling: every unwatched episode, until the end of the series; `count` is ignored. */
             all?: boolean;
@@ -2277,6 +2793,16 @@ export interface components {
         TemporaryPassword: {
             /** @description Shown once: give it to the user, who then chooses their own. */
             password: string;
+        };
+        /** @description An entry of an EPUB's table of contents. */
+        TocEntry: {
+            /** @description 0 for a part or chapter, 1 for what's inside, and so on. */
+            depth: number;
+            /** @description The element in that document, if any. */
+            fragment?: string | null;
+            /** @description The document it points to, among the book's. */
+            section: number;
+            title: string;
         };
         TotpDisableRequest: {
             code: string;
@@ -2679,7 +3205,7 @@ export interface operations {
     search_metadata: {
         parameters: {
             query: {
-                kind: "movies" | "series";
+                kind: "movies" | "series" | "books";
                 query: string;
                 year?: number | null;
             };
@@ -3318,6 +3844,417 @@ export interface operations {
             };
         };
     };
+    shelf: {
+        parameters: {
+            query?: {
+                library_id?: number | null;
+                sort?: "title" | "added";
+                order?: ("asc" | "desc") | null;
+                /** @description Default 50, max 200. */
+                limit?: number | null;
+                offset?: number | null;
+                /**
+                 * @description Only what the caller has read (`true`) or not yet (`false`); everything when
+                 *     absent. A series counts as read once all its books are.
+                 */
+                read?: boolean | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShelfPage"];
+                };
+            };
+        };
+    };
+    cover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    book_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/xhtml+xml": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    page: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+                page: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    book_series: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookSeriesDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_series_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetReadRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    book: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_direction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectionRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    downloaded: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloadedRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    offline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfflineBook"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    open: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenBook"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    save_progress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookProgressRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookProgress"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_book_read: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetReadRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     collections: {
         parameters: {
             query?: never;
@@ -3363,6 +4300,70 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
+            };
+        };
+    };
+    subscribe_books: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscribeBooksRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Created"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    unsubscribe_books: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -17,7 +17,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, call } from "../lib/api";
 import { desktop, desktopInfo, useUpdateState } from "../lib/desktop";
-import { meQuery } from "../lib/queries";
+import { libraryKindsQuery, meQuery } from "../lib/queries";
 import { Logo } from "./Logo";
 import {
   cx,
@@ -33,7 +33,7 @@ function NavLink({
   to,
   children,
 }: {
-  to: "/" | "/movies" | "/series" | "/sagas" | "/watchlist" | "/downloads";
+  to: "/" | "/movies" | "/series" | "/sagas" | "/books" | "/watchlist" | "/downloads";
   children: string;
 }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -66,6 +66,7 @@ function NavLink({
 export function AppLayout() {
   const { t } = useTranslation();
   const { data: me } = useQuery(meQuery);
+  const { data: libraries } = useQuery(libraryKindsQuery);
   const navigate = useNavigate();
   const qc = useQueryClient();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -105,6 +106,9 @@ export function AppLayout() {
           <NavLink to="/movies">{t("nav.movies")}</NavLink>
           <NavLink to="/series">{t("nav.series")}</NavLink>
           <NavLink to="/sagas">{t("nav.sagas")}</NavLink>
+          {libraries?.some((l) => l.kind === "books") ? (
+            <NavLink to="/books">{t("nav.books")}</NavLink>
+          ) : null}
           <NavLink to="/watchlist">{t("nav.watchlist")}</NavLink>
           <NavLink to="/downloads">{t("nav.downloads")}</NavLink>
         </nav>

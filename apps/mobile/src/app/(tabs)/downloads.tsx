@@ -32,6 +32,7 @@ import {
   ProgressBar,
   Screen,
 } from "../../components/ui";
+import { keptTitle } from "../../lib/books";
 import { ui } from "../../lib/scale";
 import { BatvisionSync, type SyncItem, useSyncState } from "../../lib/sync";
 
@@ -149,7 +150,15 @@ function ItemActions({ item, onClose }: { item: SyncItem | null; onClose: () => 
       testID="item-actions"
       title={done ? t("downloads.deleteTitle") : t("downloads.cancelTitle")}
       description={
-        item ? t(`downloads.effect.${item.source ?? "manual"}`, { title: item.meta.title }) : ""
+        item
+          ? t(
+              // Asked for by series, volumes go together (D133).
+              item.kind === "book" && item.source === "rolling"
+                ? "downloads.effect.volumes"
+                : `downloads.effect.${item.source ?? "manual"}`,
+              { title: keptTitle(t, item) },
+            )
+          : ""
       }
     >
       <ErrorText>{error ? t("downloads.cancelFailed") : null}</ErrorText>
@@ -251,7 +260,7 @@ function ThisDevice() {
               <Poster uri={item.meta.poster} className="w-12" />
               <View className="flex-1 gap-1">
                 <Text numberOfLines={1} className="text-sm font-medium text-fg">
-                  {item.meta.title}
+                  {keptTitle(t, item)}
                   {item.kind === "episode" ? (
                     <Text className="text-muted">
                       {" "}
@@ -283,7 +292,11 @@ function ThisDevice() {
         <LocalLibrary
           items={done}
           testPrefix="local"
-          onPlay={(item) => router.push(`/watch/${item.kind}/${item.id}`)}
+          onPlay={(item) =>
+            router.push(
+              item.kind === "book" ? `/read/${item.id}` : `/watch/${item.kind}/${item.id}`,
+            )
+          }
           onMore={setAction}
         />
       ) : null}

@@ -341,7 +341,8 @@
               "type": "string",
               "enum": [
                 "movies",
-                "series"
+                "series",
+                "books"
               ]
             }
           },
@@ -1209,6 +1210,656 @@
         }
       }
     },
+    "/api/books": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "operationId": "shelf",
+        "parameters": [
+          {
+            "name": "library_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "title",
+                "added"
+              ]
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "description": "Sort direction (D75). Omitted: the sort's natural one (`asc` for title, else `desc`).",
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Default 50, max 200.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "read",
+            "in": "query",
+            "description": "Only what the caller has read (`true`) or not yet (`false`); everything when\nabsent. A series counts as read once all its books are.",
+            "required": false,
+            "schema": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShelfPage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/books/covers/{token}": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "summary": "The cover, as a JPEG 480 pixels wide at most, made the first time and kept in the cache.",
+        "operationId": "cover",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            }
+          },
+          "404": {}
+        }
+      }
+    },
+    "/api/books/files/{token}/{path}": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "summary": "A file inside an EPUB: a document, an image, a style, a font.",
+        "operationId": "book_file",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/xhtml+xml": {}
+            }
+          },
+          "404": {}
+        }
+      }
+    },
+    "/api/books/pages/{token}/{page}": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "summary": "A page of a CBZ, from 0.",
+        "operationId": "page",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            }
+          },
+          "404": {}
+        }
+      }
+    },
+    "/api/books/series/{id}": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "operationId": "book_series",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookSeriesDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/books/series/{id}/read": {
+      "put": {
+        "tags": [
+          "books"
+        ],
+        "summary": "Marks every book of a series as (un)read.",
+        "operationId": "set_series_read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/books/{id}": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "operationId": "book",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/books/{id}/direction": {
+      "put": {
+        "tags": [
+          "books"
+        ],
+        "summary": "Picks the reading direction, for the caller: of the whole series when there is one.",
+        "operationId": "set_direction",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/books/{id}/downloaded": {
+      "put": {
+        "tags": [
+          "books"
+        ],
+        "summary": "This device has the book.",
+        "operationId": "downloaded",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadedRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/books/{id}/offline": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "operationId": "offline",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfflineBook"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/books/{id}/open": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "operationId": "open",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenBook"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/books/{id}/progress": {
+      "put": {
+        "tags": [
+          "books"
+        ],
+        "summary": "Saves where the caller is in a book. Finishing it marks it read, and the next time it\nopens at the start.",
+        "operationId": "save_progress",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BookProgressRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookProgress"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/books/{id}/read": {
+      "put": {
+        "tags": [
+          "books"
+        ],
+        "operationId": "set_book_read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/collections": {
       "get": {
         "tags": [
@@ -1274,6 +1925,87 @@
               }
             }
           }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/downloads/book-subscriptions": {
+      "post": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Keeps the next volumes of a series on a phone or a tablet (D133). Asked again, the\nnew count replaces the old one.",
+        "operationId": "subscribe_books",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscribeBooksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/downloads/book-subscriptions/{id}": {
+      "delete": {
+        "tags": [
+          "downloads"
+        ],
+        "operationId": "unsubscribe_books",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {}
         },
         "security": [
           {
@@ -1412,7 +2144,7 @@
         "tags": [
           "downloads"
         ],
-        "summary": "An encoded file (video or subtitle), with Range support to resume downloads.",
+        "summary": "An encoded file (video or subtitle), or a book as it is in the library, with Range\nsupport to resume downloads.",
         "operationId": "file",
         "parameters": [
           {
@@ -2688,7 +3420,7 @@
         "tags": [
           "library"
         ],
-        "summary": "Finds movies and series whose title contains `q` (in any fetched language).",
+        "summary": "Finds movies and series whose title contains `q` (in any fetched language), and books\nby title or author.",
         "operationId": "search",
         "parameters": [
           {
@@ -3376,6 +4108,277 @@
           }
         }
       },
+      "BookDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BookSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "size_bytes",
+              "section",
+              "section_progress",
+              "right_to_left"
+            ],
+            "properties": {
+              "language": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "right_to_left": {
+                "type": "boolean"
+              },
+              "section": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Where the caller is: page of a CBZ or document of an EPUB, and how far in it."
+              },
+              "section_progress": {
+                "type": "number",
+                "format": "double"
+              },
+              "size_bytes": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "summary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "BookKind": {
+        "type": "string",
+        "enum": [
+          "cbz",
+          "epub"
+        ]
+      },
+      "BookProblem": {
+        "type": "string",
+        "enum": [
+          "protected",
+          "unreadable"
+        ]
+      },
+      "BookProgress": {
+        "type": "object",
+        "required": [
+          "progress",
+          "read"
+        ],
+        "properties": {
+          "progress": {
+            "type": "number",
+            "format": "double"
+          },
+          "read": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BookProgressRequest": {
+        "type": "object",
+        "required": [
+          "section"
+        ],
+        "properties": {
+          "finished": {
+            "type": "boolean",
+            "description": "The last page of the book is on screen."
+          },
+          "section": {
+            "type": "integer",
+            "description": "The page (CBZ: the last one on screen) or document (EPUB) being read.",
+            "minimum": 0
+          },
+          "section_progress": {
+            "type": "number",
+            "format": "double",
+            "description": "How far in the document, 0 to 1. Ignored for a CBZ."
+          }
+        }
+      },
+      "BookSeriesDetail": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "books"
+        ],
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "books": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookSummary"
+            },
+            "description": "In reading order."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "next_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The book to go on with: the one in progress, else the first unread, else the first."
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "BookSubscriptionInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "series_id",
+          "series_title"
+        ],
+        "properties": {
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unread volumes kept, `null` for all the next ones."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "series_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "series_title": {
+            "type": "string"
+          }
+        }
+      },
+      "BookSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "format",
+          "title",
+          "cover_url",
+          "progress",
+          "read",
+          "added_at"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cover_url": {
+            "type": "string",
+            "description": "Signed; changes when the file does."
+          },
+          "format": {
+            "$ref": "#/components/schemas/BookKind"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Volume or issue number."
+          },
+          "page_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Pages of a CBZ. `None` until the file has been read."
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BookProblem",
+                "description": "Why it can't be opened, if it can't."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "progress": {
+            "type": "number",
+            "format": "double",
+            "description": "How far the caller is, 0 to 1 (0 if not started or finished)."
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "series_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "series_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A comic's own title, when it says one."
+          },
+          "title": {
+            "type": "string"
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
       "Cancelled": {
         "type": "object",
         "required": [
@@ -3670,9 +4673,16 @@
           "settings",
           "items",
           "subscriptions",
+          "book_subscriptions",
           "manual"
         ],
         "properties": {
+          "book_subscriptions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookSubscriptionInfo"
+            }
+          },
           "id": {
             "type": "integer",
             "format": "int64"
@@ -3809,6 +4819,26 @@
           }
         }
       },
+      "DirectionRequest": {
+        "type": "object",
+        "required": [
+          "right_to_left"
+        ],
+        "properties": {
+          "right_to_left": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DownloadKind": {
+        "type": "string",
+        "description": "What a device can keep: what plays, and books (D132).",
+        "enum": [
+          "movie",
+          "episode",
+          "book"
+        ]
+      },
       "DownloadPlan": {
         "type": "object",
         "required": [
@@ -3839,6 +4869,18 @@
           "downloaded",
           "unavailable"
         ]
+      },
+      "DownloadedRequest": {
+        "type": "object",
+        "required": [
+          "content_id"
+        ],
+        "properties": {
+          "content_id": {
+            "type": "string",
+            "description": "The file it has, from the download plan."
+          }
+        }
       },
       "DownloadsOverview": {
         "type": "object",
@@ -4103,6 +5145,38 @@
           }
         }
       },
+      "EpubContent": {
+        "type": "object",
+        "required": [
+          "documents",
+          "sizes",
+          "toc"
+        ],
+        "properties": {
+          "documents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Signed URLs of the documents, in reading order. Their links are relative to them."
+          },
+          "sizes": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            },
+            "description": "Size of each document, to tell how far in the book it is."
+          },
+          "toc": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TocEntry"
+            }
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "Error body returned by every endpoint. `code` is stable and meant for clients;\n`message` is for humans and logs.",
@@ -4147,7 +5221,7 @@
             "format": "int64"
           },
           "kind": {
-            "$ref": "#/components/schemas/PlayableKind"
+            "$ref": "#/components/schemas/DownloadKind"
           },
           "profile": {
             "$ref": "#/components/schemas/Profile"
@@ -4276,9 +5350,18 @@
           "next_up",
           "recent_movies",
           "recent_series",
-          "top_rated_movies"
+          "top_rated_movies",
+          "continue_reading",
+          "recent_books"
         ],
         "properties": {
+          "continue_reading": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookSummary"
+            },
+            "description": "Books in progress, and the next volume of series (D130)."
+          },
           "continue_watching": {
             "type": "array",
             "items": {
@@ -4300,6 +5383,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/HomeItem"
+            }
+          },
+          "recent_books": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShelfItem"
             }
           },
           "recent_movies": {
@@ -4496,7 +5585,7 @@
             "format": "int64"
           },
           "kind": {
-            "$ref": "#/components/schemas/PlayableKind"
+            "$ref": "#/components/schemas/DownloadKind"
           }
         }
       },
@@ -4552,7 +5641,8 @@
         "type": "string",
         "enum": [
           "movies",
-          "series"
+          "series",
+          "books"
         ]
       },
       "LibrarySummary": {
@@ -4666,6 +5756,13 @@
           "kind": {
             "type": "string"
           },
+          "number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
           "profile": {
             "oneOf": [
               {
@@ -4677,7 +5774,8 @@
             ]
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "description": "Of the series, for a volume: `number` says which."
           }
         }
       },
@@ -4704,7 +5802,7 @@
             "format": "int64"
           },
           "kind": {
-            "$ref": "#/components/schemas/PlayableKind"
+            "$ref": "#/components/schemas/DownloadKind"
           },
           "profile": {
             "oneOf": [
@@ -5083,13 +6181,38 @@
           }
         }
       },
+      "OfflineBook": {
+        "type": "object",
+        "description": "What a device keeps with the file, to read it without the server.",
+        "required": [
+          "content_id",
+          "open",
+          "files"
+        ],
+        "properties": {
+          "content_id": {
+            "type": "string",
+            "description": "The file this describes, as in the download plan."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackedFile"
+            },
+            "description": "Where each file is in the archive. CBZ: the pages, in order."
+          },
+          "open": {
+            "$ref": "#/components/schemas/OpenBook",
+            "description": "`pages_url` is `null`, and an EPUB's documents are paths from its root."
+          }
+        }
+      },
       "OfflineProgress": {
         "type": "object",
         "description": "One progress record made offline, uploaded when the device is back online.",
         "required": [
           "kind",
           "id",
-          "position_ms",
           "played",
           "at"
         ],
@@ -5104,14 +6227,153 @@
             "format": "int64"
           },
           "kind": {
-            "$ref": "#/components/schemas/PlayableKind"
+            "$ref": "#/components/schemas/DownloadKind"
           },
           "played": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Watched, or read, to the end."
           },
           "position_ms": {
             "type": "integer",
+            "format": "int64",
+            "description": "Films and episodes."
+          },
+          "section": {
+            "type": "integer",
+            "description": "Books: the page or document, and how far in it, as in `BookProgressRequest`.",
+            "minimum": 0
+          },
+          "section_progress": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "OpenBook": {
+        "type": "object",
+        "description": "Everything a reader needs to show a book.",
+        "required": [
+          "book",
+          "right_to_left",
+          "section",
+          "section_progress",
+          "pages"
+        ],
+        "properties": {
+          "book": {
+            "$ref": "#/components/schemas/BookSummary"
+          },
+          "epub": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/EpubContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64"
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PageSize"
+            }
+          },
+          "pages_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "CBZ: page `n` (from 0) is at `{pages_url}/{n}`."
+          },
+          "previous_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "right_to_left": {
+            "type": "boolean",
+            "description": "The caller's choice, else what the file says."
+          },
+          "section": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Where the caller is: page of a CBZ or document of an EPUB, and how far in it."
+          },
+          "section_progress": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "PackedFile": {
+        "type": "object",
+        "description": "Where a file is in the archive: enough for a phone to take it out of its copy without\nknowing zip archives (D132).",
+        "required": [
+          "path",
+          "name",
+          "start",
+          "packed",
+          "size",
+          "deflated"
+        ],
+        "properties": {
+          "deflated": {
+            "type": "boolean",
+            "description": "Compressed with \"deflate\"; stored as it is otherwise."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name to give it on disk: a number and an extension, never the archive's own."
+          },
+          "packed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The bytes it takes there.",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string",
+            "description": "Its path in the archive."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "start": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its first byte in the archive.",
+            "minimum": 0
+          }
+        }
+      },
+      "PageSize": {
+        "type": "object",
+        "required": [
+          "width",
+          "height"
+        ],
+        "properties": {
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
           }
         }
       },
@@ -5134,7 +6396,7 @@
                   "string",
                   "null"
                 ],
-                "description": "The encoded file's identity. A variant id alone can come back for another encode\n(a file replaced, its versions deleted): a partial download kept under another\nvalue is from a different file and must start over."
+                "description": "The file's identity. A variant id alone can come back for another encode\n(a file replaced, its versions deleted): a partial download kept under another\nvalue is from a different file and must start over."
               },
               "duration_ms": {
                 "type": [
@@ -5154,7 +6416,8 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "An episode's title, a comic's own, or an ebook's author."
               },
               "error": {
                 "type": [
@@ -5162,11 +6425,20 @@
                   "null"
                 ]
               },
+              "number": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "A comic's volume."
+              },
               "poster_path": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "description": "On TMDB; for a book, the address of its cover on this server."
               },
               "progress": {
                 "type": "number",
@@ -5205,7 +6477,7 @@
               },
               "title": {
                 "type": "string",
-                "description": "Movie title, or series title for an episode."
+                "description": "Movie title, series title for an episode or a comic's volume, title of an ebook."
               },
               "url": {
                 "type": [
@@ -5218,7 +6490,8 @@
                   "integer",
                   "null"
                 ],
-                "format": "int64"
+                "format": "int64",
+                "description": "`None` for a book: the device downloads the library's own file (D132)."
               }
             }
           }
@@ -5778,13 +7051,14 @@
       },
       "Requested": {
         "type": "object",
-        "required": [
-          "variant_id"
-        ],
         "properties": {
           "variant_id": {
-            "type": "integer",
-            "format": "int64"
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`null` for a book: it needs no preparation (D132)."
           }
         }
       },
@@ -5801,6 +7075,7 @@
           "movies",
           "series",
           "episodes",
+          "books",
           "newly_missing",
           "files_probed",
           "probe_errors",
@@ -5808,6 +7083,10 @@
           "metadata_errors"
         ],
         "properties": {
+          "books": {
+            "type": "integer",
+            "minimum": 0
+          },
           "episodes": {
             "type": "integer",
             "minimum": 0
@@ -5901,9 +7180,16 @@
         "type": "object",
         "required": [
           "movies",
-          "series"
+          "series",
+          "books"
         ],
         "properties": {
+          "books": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShelfItem"
+            }
+          },
           "movies": {
             "type": "array",
             "items": {
@@ -6165,6 +7451,17 @@
           }
         }
       },
+      "SetReadRequest": {
+        "type": "object",
+        "required": [
+          "read"
+        ],
+        "properties": {
+          "read": {
+            "type": "boolean"
+          }
+        }
+      },
       "SetupRequest": {
         "type": "object",
         "required": [
@@ -6201,6 +7498,95 @@
           }
         }
       },
+      "ShelfItem": {
+        "type": "object",
+        "description": "A series of books, or a book without one: what the books page shows.",
+        "required": [
+          "kind",
+          "id",
+          "title",
+          "cover_url",
+          "book_count",
+          "unread_count",
+          "progress",
+          "added_at"
+        ],
+        "properties": {
+          "added_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the latest book was added."
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "book_count": {
+            "type": "integer",
+            "description": "1 for a book.",
+            "minimum": 0
+          },
+          "cover_url": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of the series, or of the book."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ShelfKind"
+          },
+          "number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "For a book alone: its number, if its name has one."
+          },
+          "progress": {
+            "type": "number",
+            "format": "double",
+            "description": "How far in the book, or 0 for a series."
+          },
+          "title": {
+            "type": "string"
+          },
+          "unread_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ShelfKind": {
+        "type": "string",
+        "enum": [
+          "series",
+          "book"
+        ]
+      },
+      "ShelfPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ShelfItem"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
       "Source": {
         "type": "string",
         "enum": [
@@ -6227,6 +7613,35 @@
           "internal",
           "sd"
         ]
+      },
+      "SubscribeBooksRequest": {
+        "type": "object",
+        "required": [
+          "device_id",
+          "series_id"
+        ],
+        "properties": {
+          "all": {
+            "type": "boolean",
+            "description": "Every unread volume, until the end of the series; `count` is ignored."
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Number of unread volumes to keep (1 to 20)."
+          },
+          "device_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "series_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "SubscribeRequest": {
         "type": "object",
@@ -6486,6 +7901,37 @@
           "password": {
             "type": "string",
             "description": "Shown once: give it to the user, who then chooses their own."
+          }
+        }
+      },
+      "TocEntry": {
+        "type": "object",
+        "description": "An entry of an EPUB's table of contents.",
+        "required": [
+          "title",
+          "section",
+          "depth"
+        ],
+        "properties": {
+          "depth": {
+            "type": "integer",
+            "description": "0 for a part or chapter, 1 for what's inside, and so on.",
+            "minimum": 0
+          },
+          "fragment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The element in that document, if any."
+          },
+          "section": {
+            "type": "integer",
+            "description": "The document it points to, among the book's.",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -6946,6 +8392,10 @@
     {
       "name": "library",
       "description": "Browsing movies and series"
+    },
+    {
+      "name": "books",
+      "description": "Comics, manga and ebooks: browsing, reading, progress"
     },
     {
       "name": "playback",

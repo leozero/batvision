@@ -12,6 +12,20 @@ final class ProgressUploadTests: XCTestCase {
     return false
   }
 
+  func testOnlyTheLatestRecordWaitsAndTheOneThatFinishedABook() {
+    func page(_ section: Int, _ finished: Bool, _ at: Int64) -> PendingProgress {
+      PendingProgress(kind: "book", id: 1, positionMs: 0, played: finished, at: at, section: section, sectionProgress: 0.5)
+    }
+    func film(_ played: Bool) -> PendingProgress { PendingProgress(kind: "movie", id: 7, positionMs: 1, played: played, at: 1) }
+    let read = [page(3, false, 1), page(4, false, 2), page(9, true, 3), page(0, false, 4), page(1, false, 5)]
+    let list = read.reduce([film(false)], PendingProgress.merge)
+    XCTAssertEqual(list, [film(false), page(9, true, 3), page(1, false, 5)])
+    XCTAssertEqual(PendingProgress.merge(list, page(9, true, 6)), [film(false), page(9, true, 6)])
+    XCTAssertEqual(PendingProgress.merge([film(true)], film(false)), [film(false)])
+    XCTAssertEqual(page(4, false, 2).json["section"] as? Int, 4)
+    XCTAssertNil(film(true).json["section"])
+  }
+
   func testRefusedStatuses() {
     XCTAssertTrue(ProgressUpload.refused(status: 400))
     XCTAssertTrue(ProgressUpload.refused(status: 422))

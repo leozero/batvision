@@ -20,6 +20,20 @@ class ProgressUploadTest {
   }
 
   @Test
+  fun `only the latest record of an item waits, and the one that finished a book`() {
+    fun page(section: Int, finished: Boolean, at: Long) = PendingProgress("book", 1, 0, finished, at, section, 0.5)
+    var list = listOf(good)
+    for (p in listOf(page(3, false, 1), page(4, false, 2), page(9, true, 3), page(0, false, 4), page(1, false, 5))) {
+      list = Store.merge(list, p)
+    }
+    assertEquals(listOf(good, page(9, true, 3), page(1, false, 5)), list)
+    assertEquals(listOf(good, page(9, true, 6)), Store.merge(list, page(9, true, 6)))
+    assertEquals(4, Store.progressJson(page(4, false, 2)).getInt("section"))
+    val film = record(7).copy(played = true)
+    assertEquals(listOf(good), Store.merge(listOf(film), good))
+  }
+
+  @Test
   fun `a batch the server takes is done in one call`() {
     val dropped = ProgressUpload.send(listOf(bad, good), post { null }) { done += it }
     assertEquals(emptyList<PendingProgress>(), dropped)

@@ -23,7 +23,7 @@ use crate::{
     },
     error::{ApiError, ApiResult},
     playback::{normalize_language, signing::Grant},
-    userdata::{self, OfflineProgress, PlayableKind},
+    userdata::{self, DownloadKind, OfflineProgress},
 };
 
 fn valid_language(code: &Option<String>) -> ApiResult<Option<String>> {
@@ -70,13 +70,14 @@ pub async fn plan(
 
 #[derive(Deserialize, ToSchema)]
 pub struct ItemRef {
-    pub kind: PlayableKind,
+    pub kind: DownloadKind,
     pub id: i64,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct Requested {
-    pub variant_id: i64,
+    /// `null` for a book: it needs no preparation (D132).
+    pub variant_id: Option<i64>,
 }
 
 /// Asks the server to prepare an expected item (encoding starts only now).
@@ -130,7 +131,8 @@ pub async fn cancel(
     Ok(Json(Cancelled { removed }))
 }
 
-/// An encoded file (video or subtitle), with Range support to resume downloads.
+/// An encoded file (video or subtitle), or a book as it is in the library, with Range
+/// support to resume downloads.
 #[utoipa::path(get, path = "/api/downloads/file/{token}", tag = "downloads",
     params(("token" = String, Path)), responses((status = 200), (status = 206), (status = 404)))]
 pub async fn file(
@@ -138,8 +140,13 @@ pub async fn file(
     Path(token): Path<String>,
     request: Request,
 ) -> ApiResult<axum::response::Response> {
-    let Some(Grant::Variant { v, f, c }) = state.signer.verify(&token, now()) else {
-        return Err(ApiError::NotFound);
+    let (v, f, c) = match state.signer.verify(&token, now()) {
+        Some(Grant::Variant { v, f, c }) => (v, f, c),
+        Some(Grant::Book { .. }) => {
+            let (_, _, path, _) = super::books::granted(&state, &token).await?;
+            return serve(path, request).await;
+        }
+        _ => return Err(ApiError::NotFound),
     };
     let row: Option<(String, Option<String>)> = sqlx::query_as(
         "SELECT status, subtitles_json FROM variants WHERE id = ? AND created_at = ?",
@@ -163,6 +170,10 @@ pub async fn file(
         let sub = subs.get((f - 1) as usize).ok_or(ApiError::NotFound)?;
         dir.join(&sub.file)
     };
+    serve(path, request).await
+}
+
+async fn serve(path: std::path::PathBuf, request: Request) -> ApiResult<axum::response::Response> {
     let response = ServeFile::new(path)
         .oneshot(request)
         .await
@@ -210,11 +221,22 @@ pub struct SubscriptionInfo {
 }
 
 #[derive(Serialize, ToSchema, sqlx::FromRow)]
+pub struct BookSubscriptionInfo {
+    pub id: i64,
+    pub series_id: i64,
+    pub series_title: String,
+    /// Unread volumes kept, `null` for all the next ones.
+    pub count: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema, sqlx::FromRow)]
 pub struct ManualInfo {
     pub id: i64,
     pub kind: String,
     pub item_id: i64,
+    /// Of the series, for a volume: `number` says which.
     pub title: String,
+    pub number: Option<f64>,
     pub profile: Option<Profile>,
     pub audio_language: Option<String>,
 }
@@ -228,6 +250,7 @@ pub struct DeviceDownloads {
     pub settings: DeviceSettings,
     pub items: Vec<PlanItem>,
     pub subscriptions: Vec<SubscriptionInfo>,
+    pub book_subscriptions: Vec<BookSubscriptionInfo>,
     pub manual: Vec<ManualInfo>,
 }
 
@@ -332,13 +355,24 @@ pub async fn overview(
         .bind(id)
         .fetch_all(&state.db)
         .await?;
+        let book_subscriptions = sqlx::query_as(
+            "SELECT b.id, b.series_id, s.title AS series_title, b.count
+             FROM book_subscriptions b JOIN book_series s ON s.id = b.series_id
+             WHERE b.device_id = ? ORDER BY b.created_at",
+        )
+        .bind(id)
+        .fetch_all(&state.db)
+        .await?;
         let manual = sqlx::query_as(
             "SELECT d.id, d.item_kind AS kind, d.item_id,
                COALESCE(
                  (SELECT title FROM translations t WHERE t.item_kind = d.item_kind AND t.item_id = d.item_id
                     AND t.language = ?1),
                  (SELECT parsed_title FROM movies WHERE d.item_kind = 'movie' AND id = d.item_id),
+                 (SELECT COALESCE(s.title, b.title) FROM books b LEFT JOIN book_series s ON s.id = b.series_id
+                    WHERE d.item_kind = 'book' AND b.id = d.item_id),
                  'Episode') AS title,
+               (SELECT number FROM books WHERE d.item_kind = 'book' AND id = d.item_id) AS number,
                d.profile, d.audio_language
              FROM manual_downloads d WHERE d.device_id = ?2 ORDER BY d.created_at",
         )
@@ -354,6 +388,7 @@ pub async fn overview(
             settings,
             items,
             subscriptions,
+            book_subscriptions,
             manual,
         });
     }
@@ -521,6 +556,30 @@ pub struct SubscribeRequest {
     pub audio_language: Option<String>,
 }
 
+/// How many items a rolling subscription keeps; all of them is stored without a count (D108).
+fn rolling_count(count: Option<i64>, all: bool) -> ApiResult<Option<i64>> {
+    let count = count.unwrap_or(3);
+    match (all, (1..=20).contains(&count)) {
+        (true, _) => Ok(None),
+        (false, true) => Ok(Some(count)),
+        (false, false) => Err(ApiError::bad_request(
+            "invalid_count",
+            "count must be between 1 and 20",
+        )),
+    }
+}
+
+/// A device of the caller that keeps books: a phone or a tablet (D132).
+async fn book_device(state: &AppState, user_id: i64, device_id: i64) -> ApiResult<()> {
+    match service::download_device(state, user_id, device_id).await? {
+        Platform::Android | Platform::Ios => Ok(()),
+        _ => Err(ApiError::bad_request(
+            "books_not_kept",
+            "this app doesn't keep books",
+        )),
+    }
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct Created {
     pub id: i64,
@@ -537,18 +596,7 @@ pub async fn subscribe(
     service::download_device(&state, current.user.id, req.device_id).await?;
     let audio = valid_language(&req.audio_language)?;
     let (count, season) = match req.mode {
-        // Stored without a count (D108).
-        SubscriptionMode::Rolling if req.all => (None, None),
-        SubscriptionMode::Rolling => {
-            let count = req.count.unwrap_or(3);
-            if !(1..=20).contains(&count) {
-                return Err(ApiError::bad_request(
-                    "invalid_count",
-                    "count must be between 1 and 20",
-                ));
-            }
-            (Some(count), None)
-        }
+        SubscriptionMode::Rolling => (rolling_count(req.count, req.all)?, None),
         SubscriptionMode::Season => {
             let season = req.season_number.ok_or_else(|| {
                 ApiError::bad_request("missing_season", "season_number is required")
@@ -625,9 +673,71 @@ pub async fn unsubscribe(
 }
 
 #[derive(Deserialize, ToSchema)]
+pub struct SubscribeBooksRequest {
+    pub device_id: i64,
+    pub series_id: i64,
+    /// Number of unread volumes to keep (1 to 20).
+    pub count: Option<i64>,
+    /// Every unread volume, until the end of the series; `count` is ignored.
+    #[serde(default)]
+    pub all: bool,
+}
+
+/// Keeps the next volumes of a series on a phone or a tablet (D133). Asked again, the
+/// new count replaces the old one.
+#[utoipa::path(post, path = "/api/downloads/book-subscriptions", tag = "downloads",
+    security(("bearer" = [])), request_body = SubscribeBooksRequest,
+    responses(
+        (status = 201, body = Created),
+        (status = 400, body = crate::error::ErrorBody),
+        (status = 404, body = crate::error::ErrorBody)))]
+pub async fn subscribe_books(
+    State(state): State<AppState>,
+    current: CurrentDevice,
+    Json(req): Json<SubscribeBooksRequest>,
+) -> ApiResult<(StatusCode, Json<Created>)> {
+    book_device(&state, current.user.id, req.device_id).await?;
+    let count = rolling_count(req.count, req.all)?;
+    let id = sqlx::query_scalar(
+        "INSERT INTO book_subscriptions (user_id, device_id, series_id, count, created_at)
+         SELECT ?1, ?2, id, ?4, ?5 FROM book_series WHERE id = ?3 AND missing_since IS NULL
+         ON CONFLICT (device_id, series_id) DO UPDATE SET count = excluded.count
+         RETURNING id",
+    )
+    .bind(current.user.id)
+    .bind(req.device_id)
+    .bind(req.series_id)
+    .bind(count)
+    .bind(now())
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok((StatusCode::CREATED, Json(Created { id })))
+}
+
+#[utoipa::path(delete, path = "/api/downloads/book-subscriptions/{id}", tag = "downloads",
+    security(("bearer" = [])), params(("id" = i64, Path)), responses((status = 204), (status = 404)))]
+pub async fn unsubscribe_books(
+    State(state): State<AppState>,
+    current: CurrentDevice,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    let deleted = sqlx::query("DELETE FROM book_subscriptions WHERE id = ? AND user_id = ?")
+        .bind(id)
+        .bind(current.user.id)
+        .execute(&state.db)
+        .await?;
+    if deleted.rows_affected() == 1 {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::NotFound)
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
 pub struct ManualRequest {
     pub device_id: i64,
-    pub kind: PlayableKind,
+    pub kind: DownloadKind,
     pub id: i64,
     pub profile: Option<Profile>,
     pub audio_language: Option<String>,
@@ -640,13 +750,20 @@ pub async fn add_manual(
     current: CurrentDevice,
     Json(req): Json<ManualRequest>,
 ) -> ApiResult<(StatusCode, Json<Created>)> {
-    service::download_device(&state, current.user.id, req.device_id).await?;
+    if req.kind == DownloadKind::Book {
+        book_device(&state, current.user.id, req.device_id).await?;
+    } else {
+        service::download_device(&state, current.user.id, req.device_id).await?;
+    }
     let audio = valid_language(&req.audio_language)?;
     let exists: bool = match req.kind {
-        PlayableKind::Movie => sqlx::query_scalar(
+        DownloadKind::Book => sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM books WHERE id = ? AND missing_since IS NULL)",
+        ),
+        DownloadKind::Movie => sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM movies WHERE id = ? AND missing_since IS NULL)",
         ),
-        PlayableKind::Episode => sqlx::query_scalar(
+        DownloadKind::Episode => sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM episodes WHERE id = ? AND missing_since IS NULL)",
         ),
     }
@@ -660,7 +777,7 @@ pub async fn add_manual(
         "INSERT INTO manual_downloads (user_id, device_id, item_kind, item_id, profile, audio_language, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (device_id, item_kind, item_id) DO UPDATE SET profile = excluded.profile,
-           audio_language = excluded.audio_language
+           audio_language = excluded.audio_language, created_at = excluded.created_at
          RETURNING id",
     )
     .bind(current.user.id)

@@ -32,6 +32,8 @@ struct PlanEntry: Equatable {
   var source: String? = nil
   /// The encoded file's identity: a partial download kept under another one is from another encode.
   var contentId: String? = nil
+  /// A comic's volume.
+  var number: Double? = nil
 
   var key: String { itemKey(kind, id) }
 }
@@ -54,10 +56,13 @@ enum Action: Equatable {
   case request(key: String, kind: String, id: Int64)
   case download(key: String, entry: PlanEntry)
   case confirm(key: String, variantId: Int64)
+  case confirmBook(key: String, id: Int64, contentId: String)
 
   var key: String {
     switch self {
-    case let .request(key, _, _), let .download(key, _), let .confirm(key, _): return key
+    case let .request(key, _, _), let .download(key, _), let .confirm(key, _),
+      let .confirmBook(key, _, _):
+      return key
     }
   }
 }
@@ -81,9 +86,10 @@ func itemKey(_ kind: String, _ id: Int64) -> String { "\(kind)-\(id)" }
 /// rest. An item not encoded yet has no known size: it's requested only while there is
 /// room left.
 enum Planner {
-  /// The audio language doesn't matter: every track is in the file (D40).
+  /// The audio language doesn't matter: every track is in the file (D40). A book is the
+  /// library's own file: replaced there, it's another one (D132).
   private static func matches(_ local: LocalRecord, _ entry: PlanEntry) -> Bool {
-    local.profile == entry.profile
+    entry.kind == "book" ? local.contentId == entry.contentId : local.profile == entry.profile
   }
 
   /// `local` in the library's order.
@@ -114,6 +120,9 @@ enum Planner {
         // The server forgot we have it (or the confirmation got lost).
         if entry.status == "ready", let variant = complete.variantId, entry.variantId == variant {
           requests.append(.confirm(key: key, variantId: variant))
+        }
+        if entry.status == "ready", entry.kind == "book", let contentId = entry.contentId {
+          requests.append(.confirmBook(key: key, id: entry.id, contentId: contentId))
         }
         continue
       }

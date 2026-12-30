@@ -35,6 +35,21 @@ final class LibraryTests: XCTestCase {
     XCTAssertEqual(reopened.get("movie-1"), done)
   }
 
+  func testABookIsThereOnceUnpackedWithItsPosition() throws {
+    var book = item("book-3", complete: true)
+    book.kind = "book"
+    book.section = 12
+    book.sectionProgress = 0.25
+    book.meta.number = 2.5
+    let library = Library(folder: folder)
+    let dir = library.ensureDir("book-3")
+    library.put(book)
+    XCTAssertEqual(Library(folder: folder).all(), [])
+    try Data("{}".utf8).write(to: dir.appendingPathComponent(bookFile))
+    library.put(book)
+    XCTAssertEqual(Library(folder: folder).all(), [book])
+  }
+
   func testCountsADownloadInProgressAsNothingOnDisk() {
     let library = Library(folder: folder)
     library.ensureDir("movie-2")

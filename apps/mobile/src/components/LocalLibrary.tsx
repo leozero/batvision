@@ -3,6 +3,7 @@ import { MoreVertical, Play } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
+import { keptTitle } from "../lib/books";
 import { useMeasuredGrid } from "../lib/layout";
 import { ui } from "../lib/scale";
 import type { SyncItem } from "../lib/sync";
@@ -53,8 +54,8 @@ function MoreButton({ testID, onPress }: { testID: string; onPress: () => void }
 }
 
 /**
- * What's downloaded on this device, as posters like the other pages: movies, then one
- * poster per show whose downloaded episodes open in a sheet. Shared by the Downloads tab
+ * What's downloaded on this device, as posters like the other pages: movies, one poster per
+ * show whose downloaded episodes open in a sheet, then books. Shared by the Downloads tab
  * and the offline screen; `onMore` adds the cancel/delete menu.
  */
 export function LocalLibrary({
@@ -73,42 +74,61 @@ export function LocalLibrary({
   const grid = useMeasuredGrid(32);
   const tile = { width: grid.itemWidth };
   const movies = items.filter((i) => i.kind === "movie");
+  const books = useMemo(
+    () =>
+      items
+        .filter((i) => i.kind === "book")
+        .sort(
+          (a, b) =>
+            a.meta.title.localeCompare(b.meta.title) || (a.meta.number ?? 0) - (b.meta.number ?? 0),
+        ),
+    [items],
+  );
   const series = useMemo(() => groupSeries(items), [items]);
   const [open, setOpen] = useState<Group | null>(null);
   // The sheet follows the live state: a deleted episode leaves it.
   const openGroup = open ? series.find((g) => g.key === open.key) : undefined;
 
+  const section = (
+    title: string,
+    shown: SyncItem[],
+    second: (item: SyncItem) => string | number | null,
+  ) =>
+    shown.length ? (
+      <View className="gap-3">
+        <Text className="text-lg font-semibold text-fg">{title}</Text>
+        <View onLayout={grid.onLayout} className="flex-row flex-wrap gap-3">
+          {shown.map((item) => (
+            <Pressable
+              key={item.key}
+              testID={`${testPrefix}-${item.key}`}
+              onPress={() => onPlay(item)}
+              style={tile}
+              className="active:opacity-70"
+            >
+              <Poster uri={item.meta.poster} icon={item.kind === "book" ? "book" : undefined} />
+              {onMore ? (
+                <View className="absolute right-1.5 top-1.5">
+                  <MoreButton testID={`more-${item.key}`} onPress={() => onMore(item)} />
+                </View>
+              ) : null}
+              <Text numberOfLines={1} className="mt-1.5 text-xs font-medium text-fg">
+                {keptTitle(t, item)}
+              </Text>
+              {second(item) ? (
+                <Text numberOfLines={1} className="text-xs text-faint">
+                  {second(item)}
+                </Text>
+              ) : null}
+            </Pressable>
+          ))}
+        </View>
+      </View>
+    ) : null;
+
   return (
     <View className="gap-6">
-      {movies.length ? (
-        <View className="gap-3">
-          <Text className="text-lg font-semibold text-fg">{t("nav.movies")}</Text>
-          <View onLayout={grid.onLayout} className="flex-row flex-wrap gap-3">
-            {movies.map((item) => (
-              <Pressable
-                key={item.key}
-                testID={`${testPrefix}-${item.key}`}
-                onPress={() => onPlay(item)}
-                style={tile}
-                className="active:opacity-70"
-              >
-                <Poster uri={item.meta.poster} />
-                {onMore ? (
-                  <View className="absolute right-1.5 top-1.5">
-                    <MoreButton testID={`more-${item.key}`} onPress={() => onMore(item)} />
-                  </View>
-                ) : null}
-                <Text numberOfLines={1} className="mt-1.5 text-xs font-medium text-fg">
-                  {item.meta.title}
-                </Text>
-                {item.meta.year ? (
-                  <Text className="text-xs text-faint">{item.meta.year}</Text>
-                ) : null}
-              </Pressable>
-            ))}
-          </View>
-        </View>
-      ) : null}
+      {section(t("nav.movies"), movies, (item) => item.meta.year)}
       {series.length ? (
         <View className="gap-3">
           <Text className="text-lg font-semibold text-fg">{t("nav.series")}</Text>
@@ -133,6 +153,7 @@ export function LocalLibrary({
           </View>
         </View>
       ) : null}
+      {section(t("nav.books"), books, (item) => item.meta.episodeTitle)}
       <Sheet open={Boolean(openGroup)} onClose={() => setOpen(null)} title={openGroup?.title ?? ""}>
         <View className="gap-2">
           {openGroup?.episodes.map((item) => (

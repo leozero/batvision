@@ -47,7 +47,7 @@ export function Hero({ backdrop, children }: { backdrop?: string; children: Reac
 }
 
 /** "Downloaded" / download progress for this phone's copy. */
-export function LocalMark({ kind, id }: { kind: "movie" | "episode"; id: number }) {
+export function LocalMark({ kind, id }: { kind: "movie" | "episode" | "book"; id: number }) {
   const { t } = useTranslation();
   const item = useLocalItem(kind, id);
   if (!item) return null;

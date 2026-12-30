@@ -1,6 +1,6 @@
 # BatVision
 
-Self-hosted media server (movies and TV series), rewritten from scratch with Jellyfin as inspiration. What sets it apart: **automatic downloads** and **lighter versions encoded on demand**.
+Self-hosted media server (movies, TV series, books and comics), rewritten from scratch with Jellyfin as inspiration. What sets it apart: **automatic downloads** and **lighter versions encoded on demand**.
 
 - Specification: [docs/spec.md](docs/spec.md)
 - Decision log: [docs/decisions.md](docs/decisions.md)
@@ -83,6 +83,8 @@ pnpm --filter @batvision/mobile build:apk
 ```bash
 adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
 ```
+
+The ebook reader runs a small page inside the app, built from `apps/mobile/src/reader/page/main.ts` and `packages/core/src/epub.ts` into `page.generated.ts`. After a change to either: `pnpm --filter @batvision/mobile reader`.
 
 During development, `pnpm --filter @batvision/mobile android` runs a debug build with live reload on a device or an emulator. On first launch the app asks for the server address (`http://10.0.2.2:8420` reaches a local server from the emulator). Signed APKs are attached to the releases; they need the release key in the repository secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`), and `apps/mobile/app.json` and `package.json` must carry the release version.
 
@@ -188,7 +190,7 @@ pnpm --filter @batvision/api-client generate
 1. On first start, the server logs: `no account exists yet: create the first administrator with setup token XXXXXXXX`.
 2. Open the web app: it asks for that token and creates the administrator account. The token works once; if the server restarts before that, a new one is printed.
 3. Enable two-factor authentication (Account → Security). It is mandatory for administrators: without it, administration is refused.
-4. Add your libraries (Administration → Libraries) with a folder relative to `/media`, for example `Movies`. A first scan starts right away.
+4. Add your libraries (Administration → Libraries) with a folder relative to `/media`, for example `Movies`. A first scan starts right away. Books and comics (CBZ, EPUB) go in a library of their own, with one folder per series: `Books/Berserk/Berserk T01.cbz`. A manga reads from right to left when its path contains `manga` (`Books/Mangas/…`), or once set in the reader.
 5. Administration → System lists the detected encoders: `av1_nvenc`, `hevc_nvenc` and `h264_nvenc` should be there. If they're missing, the GPU is not reachable from the container.
 
 The full API documentation is served by the server at `/api/openapi.json`.

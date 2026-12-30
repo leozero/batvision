@@ -29,6 +29,8 @@ export type CatalogItem = {
   href: string;
   title: string;
   year?: number | null;
+  /** Instead of the year. */
+  subtitle?: string | null;
   poster?: string;
   progress?: number;
   ratings?: Schemas["Rating"][];
@@ -56,6 +58,10 @@ export function Catalog(props: {
   onFilter: (filter: WatchedFilter) => void;
   empty: string;
   header?: ReactNode;
+  /** The sorts offered: all of them by default. */
+  sorts?: readonly SortOrder[];
+  /** The filter's words, when "watched" isn't the one: books are read. */
+  words?: { filter: string; noneUnwatched: string; noneWatched: string };
 }) {
   const { t } = useTranslation();
   // px-3 on each side.
@@ -94,14 +100,14 @@ export function Catalog(props: {
                   <Text
                     className={`text-xs font-semibold ${active ? "text-accent-ink" : "text-muted"}`}
                   >
-                    {t(`browse.watched.${f}`)}
+                    {t(`${props.words?.filter ?? "browse.watched"}.${f}`)}
                   </Text>
                 </Pressable>
               );
             })}
           </View>
           <View className="flex-row flex-wrap gap-2">
-            {SORT_ORDERS.map((s) => {
+            {(props.sorts ?? SORT_ORDERS).map((s) => {
               const active = s === props.sorting.sort;
               return (
                 <Pressable
@@ -146,9 +152,9 @@ export function Catalog(props: {
         <EmptyState
           title={
             props.filter === "unwatched"
-              ? t("browse.noneUnwatched")
+              ? t(props.words?.noneUnwatched ?? "browse.noneUnwatched")
               : props.filter === "watched"
-                ? t("browse.noneWatched")
+                ? t(props.words?.noneWatched ?? "browse.noneWatched")
                 : props.empty
           }
         />
@@ -170,7 +176,11 @@ export function Catalog(props: {
               {item.title}
             </Text>
             <View className="flex-row items-center gap-2">
-              {item.year ? <Text className="text-xs text-faint">{item.year}</Text> : null}
+              {(item.subtitle ?? item.year) ? (
+                <Text numberOfLines={1} className="shrink text-xs text-faint">
+                  {item.subtitle ?? item.year}
+                </Text>
+              ) : null}
               <Rating ratings={item.ratings} />
             </View>
           </Pressable>
