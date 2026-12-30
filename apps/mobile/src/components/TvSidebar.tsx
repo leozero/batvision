@@ -11,7 +11,7 @@ import { TV_SIZE } from "../lib/tv";
 import { Pressable } from "./Pressable";
 
 /** The tabs a TV shows: no Downloads, nothing is stored there (D110). */
-export const TV_TABS = ["home", "movies", "series", "watchlist"];
+export const TV_TABS = ["home", "movies", "series", "books", "watchlist"];
 
 const ICON = 18;
 

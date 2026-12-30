@@ -19,8 +19,7 @@ function iconSize(size: number): number {
 export default function TabsLayout() {
   const { t } = useTranslation();
   const me = useQuery(meQuery);
-  // A TV doesn't show books (D131).
-  const libraries = useQuery({ ...librariesQuery, enabled: !IS_TV && !!me.data });
+  const libraries = useQuery({ ...librariesQuery, enabled: !!me.data });
   const books = !!libraries.data?.some((l) => l.kind === "books");
 
   if (me.error instanceof Unreachable) return <Redirect href="/offline" />;

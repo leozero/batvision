@@ -3,32 +3,31 @@ import { useQuery } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import type { TFunction } from "i18next";
-import { Film, Star } from "lucide-react-native";
-import { memo, useCallback, useState } from "react";
+import { BookOpen, Film, Star } from "lucide-react-native";
+import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  FlatList,
-  ScrollView,
-  Text,
-  type TVRemoteEvent,
-  useTVEventHandler,
-  View,
-} from "react-native";
-import { imageUrl, type Schemas } from "../../lib/api";
+import { FlatList, ScrollView, Text, View } from "react-native";
+import { imageUrl, type Schemas, serverUrl } from "../../lib/api";
+import { bookPage, shelfCard } from "../../lib/books";
 import { setMovieList } from "../../lib/browse";
 import { COLORS } from "../../lib/colors";
 import { homeQuery } from "../../lib/queries";
 import { TV_SIZE } from "../../lib/tv";
+import { takeHold, useHold } from "../../lib/tvHold";
 import {
   type Featured,
+  featuredFromBook,
   featuredFromHome,
   featuredFromMovie,
   featuredFromSeries,
+  featuredFromShelf,
 } from "../../lib/tvHome";
 import { Pressable } from "../Pressable";
 import { UpdateBanner } from "../UpdateBanner";
 import { EmptyState, Loading } from "../ui";
 import { VersionBanner } from "../VersionBanner";
+import { KeyHint } from "./KeyHint";
+import { TvCover } from "./TvDetail";
 
 /** The hero's height: the rows start under it. */
 const HERO = 250;
@@ -49,25 +48,10 @@ function focusStyle(focused: boolean) {
     : null;
 }
 
-/**
- * Holding OK (D128). Android TV clicks on release whether the key was held or not, and
- * `onLongPress` never comes from the remote: a hold shows only as a `longSelect` event, sent
- * when the key starts repeating, before that click. The click then looks at it.
- */
-let heldAt = 0;
-function onKey(evt: TVRemoteEvent) {
-  if (evt.eventType === "longSelect" && Number(evt.eventKeyAction) === 0) heldAt = Date.now();
-}
-function takeHold(): boolean {
-  const held = Date.now() - heldAt < 3000;
-  heldAt = 0;
-  return held;
-}
-
 type Card = {
   key: string;
   featured: Featured;
-  /** OK: plays (resume, next up) or opens the page. */
+  /** OK: plays or reads (resume, next up) or opens the page. */
   onPress: () => void;
   /** Holding OK: the page of something OK plays. */
   onLongPress?: () => void;
@@ -92,7 +76,9 @@ const Tile = memo(function Tile({
   onFeature: (f: Featured) => void;
 }) {
   const [focused, setFocused] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const size = wide ? WIDE : POSTER;
+  const Icon = card.featured.cover ? BookOpen : Film;
   return (
     <Pressable
       testID={card.testID}
@@ -118,16 +104,18 @@ const Tile = memo(function Tile({
       ]}
     >
       <View style={{ flex: 1, borderRadius: 8, overflow: "hidden" }}>
-        {card.picture ? (
+        {card.picture && card.picture !== failed ? (
           <Image
             source={{ uri: card.picture }}
             style={{ width: "100%", height: "100%" }}
             contentFit="cover"
             transition={200}
+            // A book without a cover.
+            onError={() => setFailed(card.picture ?? null)}
           />
         ) : (
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 8 }}>
-            <Film color={COLORS.faint} size={24} />
+            <Icon color={COLORS.faint} size={24} />
             {wide ? null : (
               <Text
                 numberOfLines={3}
@@ -261,6 +249,7 @@ function Hero({ featured }: { featured: Featured | null }) {
             transition={300}
           />
         ) : null}
+        {featured.cover ? <TvCover uri={featured.cover} height={200} top={34} right={56} /> : null}
         <View
           style={{
             position: "absolute",
@@ -340,35 +329,16 @@ function Hero({ featured }: { featured: Featured | null }) {
             {featured.overview}
           </Text>
         ) : null}
-        {featured.plays ? (
+        {featured.ok ? (
           <View style={{ flexDirection: "row", gap: 16, marginTop: 4 }}>
-            <Hint keyLabel="OK" label={t("tv.hintPlay")} />
-            <Hint keyLabel={t("tv.hold")} label={t("tv.hintDetails")} />
+            <KeyHint
+              keyLabel="OK"
+              label={t(featured.ok === "read" ? "books.read" : "tv.hintPlay")}
+            />
+            <KeyHint keyLabel={t("tv.hold")} label={t("tv.hintDetails")} />
           </View>
         ) : null}
       </View>
-    </View>
-  );
-}
-
-function Hint({ keyLabel, label }: { keyLabel: string; label: string }) {
-  return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-      <View
-        style={{
-          height: 18,
-          minWidth: 22,
-          paddingHorizontal: 5,
-          borderRadius: 9,
-          borderWidth: 1,
-          borderColor: COLORS.faint,
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <Text style={{ color: COLORS.fg, fontSize: 10, fontWeight: "700" }}>{keyLabel}</Text>
-      </View>
-      <Text style={{ color: COLORS.muted, fontSize: TV_SIZE.small }}>{label}</Text>
     </View>
   );
 }
@@ -405,7 +375,7 @@ export function TvHome() {
   const { t, i18n } = useTranslation();
   const home = useQuery(homeQuery);
   const [featured, setFeatured] = useState<Featured | null>(null);
-  useTVEventHandler(useCallback(onKey, []));
+  useHold();
   if (home.isPending) return <Loading />;
   const data = home.data;
   const lang = i18n.language;
@@ -433,12 +403,35 @@ export function TvHome() {
     picture: imageUrl(s.poster_path, "w342"),
     watched: s.episode_count > 0 && s.unplayed_count === 0,
   }));
+  // OK opens the book where it was left; holding OK opens its page, or its series'.
+  const reading: Card[] = (data?.continue_reading ?? []).map((b) => ({
+    key: `reading-${b.id}`,
+    featured: featuredFromBook(b, serverUrl(b.cover_url), t),
+    testID: `tv-reading-${b.id}`,
+    onPress: () => router.push(`/read/${b.id}`),
+    onLongPress: () => router.push(bookPage(b)),
+    picture: serverUrl(b.cover_url),
+    progress: b.progress || undefined,
+  }));
+  const books: Card[] = (data?.recent_books ?? []).map((b) => {
+    const { key, href, poster, badges } = shelfCard(t, b);
+    return {
+      key,
+      featured: featuredFromShelf(b, poster, t),
+      testID: `tv-${key}`,
+      onPress: () => router.push(href as never),
+      picture: poster,
+      watched: badges.watched,
+    };
+  });
   const rows = [
     { id: "resume", title: t("home.continueWatching"), cards: resume, wide: true },
     { id: "next", title: t("home.nextUp"), cards: next, wide: true },
+    { id: "reading", title: t("home.continueReading"), cards: reading },
     { id: "movies", title: t("home.recentMovies"), cards: movies },
     { id: "top", title: t("home.topRatedMovies"), cards: top },
     { id: "series", title: t("home.recentSeries"), cards: series },
+    { id: "books", title: t("home.recentBooks"), cards: books },
   ];
   const firstRow = rows.find((r) => r.cards.length)?.id;
   // Before the remote is on anything: what the server puts forward, else the first card.

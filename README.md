@@ -15,7 +15,7 @@ Self-hosted media server (movies, TV series, books and comics), rewritten from s
 | `apps/web/`            | Web client (React, Vite)                                                       | GPL-3.0  |
 | `apps/desktop/`        | Desktop app (Electron): the web client plus downloads                          | GPL-3.0  |
 | `apps/mobile/`         | Android, Android TV and iOS app (Expo, React Native), Kotlin and Swift engines | GPL-3.0  |
-| `narrator/`            | Optional service that reads comics aloud (Python, GPU)                         | AGPL-3.0 |
+| `panels/`              | Optional service that finds the panels of comics (Python, GPU)                 | AGPL-3.0 |
 | `packages/api-client/` | TypeScript client generated from the OpenAPI description                       | GPL-3.0  |
 | `packages/bridge/`     | Types shared by the desktop app and the web client                             | GPL-3.0  |
 | `packages/core/`       | Pure logic shared by the clients (formats, quality)                            | GPL-3.0  |
@@ -121,10 +121,10 @@ cargo test --manifest-path server/Cargo.toml
 pnpm --filter @batvision/web build && pnpm --filter @batvision/web test:e2e
 ```
 
-The narrator's own rules (reading order, text), without a GPU:
+The panel finder's own rules (reading order), without its model:
 
 ```bash
-cd narrator && uv run --no-project --python 3.13 --with pytest --with wordfreq pytest
+cd panels && uv run --no-project --python 3.13 --with pytest pytest
 ```
 
 The desktop scenario (needs ffmpeg; on Linux, run it under `xvfb-run`):
@@ -181,7 +181,7 @@ pnpm --filter @batvision/api-client generate
 | `BATVISION_MAX_USER_TRANSCODES`   | `3`            | Live transcodes per user; a new one stops that user's oldest                                                                                               |
 | `BATVISION_SETUP_TOKEN`           | —              | Fixed first-run setup token (16+ characters) instead of a random one                                                                                       |
 | `BATVISION_RESET_ADMIN`           | —              | Username of a locked-out administrator: at startup, gives the account a temporary password (printed in the logs) and removes its 2FA. Remove it afterwards |
-| `BATVISION_NARRATOR_URL`          | —              | Address of the narrator, which reads comics aloud ([below](#reading-comics-aloud)). Without it, the feature is off                                         |
+| `BATVISION_PANELS_URL`            | —              | Address of the panel finder, for reading comics panel by panel ([below](#comics-panel-by-panel)). Without it, the feature is off                           |
 | `RUST_LOG`                        | `info`         | Log level                                                                                                                                                  |
 
 ## Deployment (Dokploy)
@@ -193,16 +193,18 @@ pnpm --filter @batvision/api-client generate
 5. **Domain:** add your domain on the `batvision` service, port `8420`, with HTTPS. Dokploy configures Traefik.
 6. **Check:** `https://<domain>/` should show the server version.
 
-### Reading comics aloud
+### Comics panel by panel
 
-Optional. The narrator finds the panels and bubbles of comics and reads them aloud, in batches an administrator starts from Administration. It needs an NVIDIA card with 16 GB of memory, 13.5 of them free while it works, and 25 GB of disk.
+Optional. A small service finds the panels of comics, in batches an administrator starts from Administration; the readers then offer to go from panel to panel. It works on the NVIDIA card, or on the processor without one.
 
-1. In the _Environment_ tab, set `COMPOSE_PROFILES=narrator`, `NARRATOR_URL=http://narrator:8421` and `NARRATOR_PATH`, a folder that belongs to `PUID`.
-2. Deploy. The first start downloads the libraries, the first batch the models: Administration says what it is waiting for.
+1. In the _Environment_ tab, set `COMPOSE_PROFILES=panels` and `PANELS_URL=http://panels:8421`.
+2. Deploy. Everything is in the image: nothing else to download, no folder to create.
 
-It takes the card's memory only while it works, and waits when another program fills it. Count 10 to 30 minutes per volume, and about 20 MB of MP3 in the data folder. Texts are best read in French; the voice also speaks English, German, Italian, Portuguese and Spanish.
+It takes the card's memory only while it works, and waits when another program fills it.
 
-Panel detection by [Manga Panel Detector](https://huggingface.co/forkger/manga-panel-rfdetr) (forkger), trained on [Manga109-s](http://www.manga109.org/). Bubbles by [comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector) (ogkalu), reading by [PaddleOCR-VL](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.5), voice by [Qwen3-TTS](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base). All under Apache 2.0, downloaded from their authors. The narrator's voice was made up by Qwen3-TTS from a description: it is nobody's.
+Coming from 0.14, which also read comics aloud: `NARRATOR_URL` and `NARRATOR_PATH` are gone. The panels already found are kept; the narrator's folder (`NARRATOR_PATH`) and the `narration` folder in the data folder can be deleted.
+
+Panel detection by [Manga Panel Detector](https://huggingface.co/forkger/manga-panel-rfdetr) (forkger), under Apache 2.0, trained on [Manga109-s](http://www.manga109.org/).
 
 ## First launch
 

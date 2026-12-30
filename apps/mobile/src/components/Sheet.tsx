@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal, ScrollView, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useKeys } from "../lib/input";
 import { ui } from "../lib/scale";
 import { Pressable } from "./Pressable";
 import { COLORS } from "./ui";
@@ -25,6 +26,7 @@ export function Sheet({
 }) {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+  const byKeys = useKeys();
   return (
     <Modal
       visible={open}
@@ -38,6 +40,8 @@ export function Sheet({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t("common.close")}
+          // A remote closes with Back: it only goes to the choices.
+          focusable={!byKeys}
           className="absolute inset-0 bg-black/60"
           onPress={onClose}
         />

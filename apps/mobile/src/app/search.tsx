@@ -10,7 +10,7 @@ import { imageUrl } from "../lib/api";
 import { shelfCard } from "../lib/books";
 import { librariesQuery, searchQuery } from "../lib/queries";
 import { ui } from "../lib/scale";
-import { IS_TV, TV_EDGE, tvTail } from "../lib/tv";
+import { TV_EDGE, tvTail } from "../lib/tv";
 
 /** Over the tabs (a tab of its own reset the tabs to Home on Android). */
 export default function SearchScreen() {
@@ -22,7 +22,7 @@ export default function SearchScreen() {
     return () => clearTimeout(timer);
   }, [text]);
   const results = useQuery(searchQuery(q));
-  const libraries = useQuery({ ...librariesQuery, enabled: !IS_TV });
+  const libraries = useQuery(librariesQuery);
   const hasBooks = !!libraries.data?.some((l) => l.kind === "books");
   const items = [
     ...(results.data?.movies ?? []).map((m) => ({
@@ -39,8 +39,7 @@ export default function SearchScreen() {
       line: s.year,
       poster: imageUrl(s.poster_path, "w185"),
     })),
-    // A TV doesn't show books (D131).
-    ...(IS_TV ? [] : (results.data?.books ?? [])).map((b) => {
+    ...(results.data?.books ?? []).map((b) => {
       const { subtitle, ...card } = shelfCard(t, b);
       return { ...card, line: subtitle };
     }),

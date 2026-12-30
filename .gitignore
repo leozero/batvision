@@ -39,6 +39,6 @@ dist/
 /apps/mobile/test-results/
 /apps/mobile/maestro-output/
 
-# Narrator: local Python leftovers
+# panels/: local Python leftovers
 __pycache__/
 .pytest_cache/

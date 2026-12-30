@@ -1,34 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { focusPage, lineAt, panelSteps, stepOfPage, stepSound } from "./panels";
+import { focusPage, panelSteps, stepOfPage } from "./panels";
 
-const line = (panel: number | null, start: number, end: number) => ({
-  panel,
-  area: [0, 0, 0.1, 0.1],
-  text: "a",
-  start,
-  end,
-});
 const right = [0.5, 0, 0.5, 0.5];
 const left = [0, 0, 0.5, 0.5];
 
 describe("panelSteps", () => {
   it("stops on each panel, and once on pages without any", () => {
-    const steps = panelSteps(
-      [
-        { panels: [], lines: [line(null, 0, 10)] },
-        { panels: [right, left], lines: [line(0, 10, 20), line(0, 20, 30)] },
-        // One panel is the page.
-        { panels: [[0, 0, 1, 1]], lines: [line(0, 30, 40)] },
-      ],
-      // A fourth page isn't prepared yet.
-      4,
-    );
-    expect(steps.map((s) => [s.page, s.panel, s.lines.length])).toEqual([
-      [0, null, 1],
-      [1, 0, 2],
-      [1, 1, 0],
-      [2, null, 1],
-      [3, null, 0],
+    // One panel is the page, and a fourth page isn't prepared yet.
+    const steps = panelSteps([[], [right, left], [[0, 0, 1, 1]]], 4);
+    expect(steps).toEqual([
+      { page: 0, area: null },
+      { page: 1, area: right },
+      { page: 1, area: left },
+      { page: 2, area: null },
+      { page: 3, area: null },
     ]);
     expect(stepOfPage(steps, 2)).toBe(3);
     expect(stepOfPage(steps, 9)).toBe(0);
@@ -60,25 +45,5 @@ describe("focusPage", () => {
     const at = focusPage(page, [0.5, 0, 0.5, 0.3], phone);
     expect(at.left).toBeCloseTo(phone.width - at.width);
     expect(at.left + 0.5 * at.width).toBeGreaterThanOrEqual(0);
-  });
-});
-
-describe("the voice", () => {
-  const [step] = panelSteps(
-    [{ panels: [], lines: [line(null, 800, 8800), line(null, 8800, 9600)] }],
-    1,
-  );
-
-  it("is one sound for the lines of a panel", () => {
-    expect(stepSound("/a", step)).toBe("/a/800-9600.mp3");
-    expect(stepSound("/a", { page: 0, panel: 1, lines: [] })).toBeNull();
-    expect(stepSound("/a", undefined)).toBeNull();
-  });
-
-  it("tells which line is being said", () => {
-    expect(lineAt(step, 0)?.start).toBe(800);
-    expect(lineAt(step, 999)?.start).toBe(800);
-    expect(lineAt(step, 1000)?.start).toBe(8800);
-    expect(lineAt(undefined, 0)).toBeUndefined();
   });
 });

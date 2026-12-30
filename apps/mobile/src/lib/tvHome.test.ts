@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
 import type { TFunction } from "i18next";
 import type { Schemas } from "./api";
-import { featuredFromHome, featuredFromMovie, timeLeft } from "./tvHome";
+import { featuredFromBook, featuredFromHome, featuredFromMovie, timeLeft } from "./tvHome";
 
 // Keys and their options, enough to read what was asked for.
 const t = ((key: string, options?: Record<string, unknown>) =>
@@ -46,7 +46,7 @@ describe("featuredFromHome", () => {
     expect(f.title).toBe("Les Veilleurs");
     expect(f.meta).toEqual(["Le quai"]);
     expect(f.overview).toBe("Une équipe de nuit.");
-    expect(f.plays).toBe(true);
+    expect(f.ok).toBe("play");
   });
 
   it("puts the series' picture behind an episode, its still only without one", () => {
@@ -99,6 +99,30 @@ describe("featuredFromMovie", () => {
     );
     expect(f.meta).toEqual(["2022", "2 h 05"]);
     expect(f.rating).toBe("7,1");
-    expect(f.plays).toBe(false);
+    expect(f.ok).toBeUndefined();
+  });
+});
+
+describe("featuredFromBook", () => {
+  const book = {
+    id: 4,
+    format: "cbz",
+    title: "Berserk T03",
+    series_title: "Berserk",
+    number: 3,
+    page_count: 230,
+    progress: 0.42,
+  } as Schemas["BookSummary"];
+
+  it("resumes a volume: how far it is above its name, OK reads", () => {
+    const f = featuredFromBook(book, "/cover", t);
+    expect(f.kicker).toBe("books.resume · 42 %");
+    expect(f.title).toBe("Berserk · books.volume(3)");
+    expect(f.meta).toEqual(["books.pages(230)"]);
+    expect([f.cover, f.ok]).toEqual(["/cover", "read"]);
+  });
+
+  it("puts forward the next volume", () => {
+    expect(featuredFromBook({ ...book, progress: 0 }, "/cover", t).kicker).toBe("home.nextUp");
   });
 });

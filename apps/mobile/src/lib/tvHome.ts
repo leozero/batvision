@@ -1,3 +1,4 @@
+import { fullTitle, secondLine } from "@batvision/core/books";
 import { episodeCode, formatRuntime } from "@batvision/core/format";
 import type { TFunction } from "i18next";
 import type { Schemas } from "./api";
@@ -15,8 +16,10 @@ export type Featured = {
   overview: string | null;
   /** The wide picture behind (a TMDB path). */
   backdrop: string | null;
-  /** Hints for the remote: OK plays, holding OK opens the page. */
-  plays: boolean;
+  /** A book has no wide picture: its cover (an address). */
+  cover?: string;
+  /** Hints for the remote: OK plays or reads, holding OK opens the page. */
+  ok?: "play" | "read";
 };
 
 type T = TFunction;
@@ -64,7 +67,7 @@ export function featuredFromHome(
     rating: null,
     overview: item.overview ?? null,
     backdrop: item.backdrop_path ?? item.image_path ?? null,
-    plays: true,
+    ok: "play",
   };
 }
 
@@ -79,7 +82,6 @@ export function featuredFromMovie(m: Schemas["MovieSummary"], lang: string): Fea
     rating: rating(m.ratings, lang),
     overview: null,
     backdrop: m.backdrop_path ?? null,
-    plays: false,
   };
 }
 
@@ -95,6 +97,42 @@ export function featuredFromSeries(s: Schemas["SeriesSummary"], t: T, lang: stri
     rating: rating(s.ratings, lang),
     overview: null,
     backdrop: s.backdrop_path ?? null,
-    plays: false,
+  };
+}
+
+/** A book of "Continue reading": the one in progress, or the next volume. */
+export function featuredFromBook(b: Schemas["BookSummary"], cover: string, t: T): Featured {
+  return {
+    key: `book-${b.id}`,
+    kicker:
+      b.progress > 0
+        ? `${t("books.resume")} · ${Math.round(b.progress * 100)} %`
+        : t("home.nextUp"),
+    title: fullTitle(t, b),
+    meta: [
+      secondLine(t, b),
+      b.page_count ? t("books.pages", { count: b.page_count }) : null,
+    ].filter((x): x is string => !!x),
+    rating: null,
+    overview: null,
+    backdrop: null,
+    cover,
+    ok: "read",
+  };
+}
+
+/** A series of books or a lone one, added lately. */
+export function featuredFromShelf(b: Schemas["ShelfItem"], cover: string, t: T): Featured {
+  return {
+    key: `shelf-${b.kind}-${b.id}`,
+    kicker: null,
+    title: b.title,
+    meta: [b.author, b.kind === "series" ? t("books.count", { count: b.book_count }) : null].filter(
+      (x): x is string => !!x,
+    ),
+    rating: null,
+    overview: null,
+    backdrop: null,
+    cover,
   };
 }

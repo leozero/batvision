@@ -34,6 +34,13 @@ export function shelfCard(t: TFunction, item: Schemas["ShelfItem"]): BookCard {
   };
 }
 
+/** The page a book is on: its series' when it has one. */
+export function bookPage(book: Pick<Schemas["BookSummary"], "id" | "series_id">) {
+  return book.series_id
+    ? (`/book-series/${book.series_id}` as const)
+    : (`/book/${book.id}` as const);
+}
+
 /** A book kept on this device, as the list of downloads names it (D132). */
 export function keptTitle(t: TFunction, { kind, meta }: SyncItem): string {
   const volume = kind === "book" ? volumeLabel(t, meta.number) : null;
@@ -51,4 +58,12 @@ export function readingCard(t: TFunction, book: Schemas["BookSummary"]): BookCar
     progress: book.progress || undefined,
     badges: { kind: "book", id: book.id },
   };
+}
+
+/** The button that opens the volume of a series to read now. */
+export function readLabel(t: TFunction, book: Schemas["BookSummary"]): string {
+  if (book.progress > 0) return t("books.resume");
+  return book.number === null || book.number === undefined
+    ? t("books.read")
+    : t("books.readVolume", { number: book.number });
 }

@@ -99,7 +99,7 @@ fn expiry() -> i64 {
     (now() / DAY + 2) * DAY
 }
 
-pub(super) fn token(state: &AppState, book: &Book) -> String {
+fn token(state: &AppState, book: &Book) -> String {
     token_for(state, book.id, book.modified_at)
 }
 
@@ -428,8 +428,8 @@ pub struct OpenBook {
     pub pages_url: Option<String>,
     pub pages: Vec<PageSize>,
     pub epub: Option<EpubContent>,
-    /// Pages, from the first, that can be read panel by panel and aloud (D134).
-    pub narrated_pages: i64,
+    /// Pages, from the first, that can be read panel by panel (D136).
+    pub panel_pages: i64,
     pub previous_id: Option<i64>,
     pub next_id: Option<i64>,
 }
@@ -487,7 +487,7 @@ pub async fn open(
         }
         None => {
             open.pages_url = Some(format!("/api/books/pages/{token}"));
-            open.narrated_pages = state.narration.done(id).await?.map_or(0, |(n, ..)| n);
+            open.panel_pages = state.panels.done(id).await?;
         }
     }
     Ok(Json(open))
@@ -548,7 +548,7 @@ async fn open_book(state: &AppState, user_id: i64, book: &Book) -> ApiResult<Ope
         section: book.section,
         section_progress: book.section_progress,
         pages_url: None,
-        narrated_pages: 0,
+        panel_pages: 0,
         pages,
         epub,
         previous_id,

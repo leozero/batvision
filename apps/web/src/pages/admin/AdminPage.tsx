@@ -44,7 +44,7 @@ import {
   invitationsQuery,
   librariesQuery,
   meQuery,
-  narrationAdminQuery,
+  panelsAdminQuery,
   scansQuery,
   systemQuery,
   trickplayAdminQuery,
@@ -94,7 +94,7 @@ export function AdminPage() {
         <TabPanel value="encodes" className="space-y-6">
           <EncodesCard />
           <TrickplayCard />
-          <NarrationCard />
+          <PanelsCard />
         </TabPanel>
         <TabPanel value="system" className="space-y-6">
           <SystemCard />
@@ -631,19 +631,19 @@ function TrickplayCard() {
   );
 }
 
-/** Comics read aloud (D134): batches of volumes, of one series or of all. */
-function NarrationCard() {
+/** Comics panel by panel (D136): batches of volumes, of one series or of all. */
+function PanelsCard() {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { data } = useQuery(narrationAdminQuery);
+  const { data } = useQuery(panelsAdminQuery);
   const [size, setSize] = useState("5");
   const [series, setSeries] = useState("");
-  const refresh = () => qc.invalidateQueries({ queryKey: narrationAdminQuery.queryKey });
+  const refresh = () => qc.invalidateQueries({ queryKey: panelsAdminQuery.queryKey });
   const generate = useMutation({
     meta: { inlineError: true },
     mutationFn: (count: number | null) =>
       call(
-        api.POST("/api/admin/narration/generate", {
+        api.POST("/api/admin/panels/generate", {
           body: { count, series_id: series ? Number(series) : null },
         }),
       ),
@@ -651,35 +651,33 @@ function NarrationCard() {
   });
   const stop = useMutation({
     meta: { inlineError: true },
-    mutationFn: () => call(api.DELETE("/api/admin/narration/queue")),
+    mutationFn: () => call(api.DELETE("/api/admin/panels/queue")),
     onSuccess: refresh,
   });
-  // Nothing to read aloud on this server.
+  // No comics on this server.
   if (data && !data.books) return null;
   const chosen = data?.series.find((s) => String(s.id) === series);
   const missing = chosen ? chosen.books - chosen.ready : data ? left(data) : 0;
   const batch = Math.min(Math.max(1, Math.floor(Number(size) || 0)), missing);
   const { current } = data ?? {};
   return (
-    <Card title={t("admin.narration")} description={t("admin.narrationHint")}>
+    <Card title={t("admin.panels")} description={t("admin.panelsHint")}>
       {!data ? (
         <Spinner />
       ) : !data.available ? (
-        <p className="text-sm text-muted">{t("admin.narrationOff")}</p>
+        <p className="text-sm text-muted">{t("admin.panelsOff")}</p>
       ) : (
         <div className="space-y-4">
           <div>
             <div className="mb-1.5 flex flex-wrap justify-between gap-x-4 text-xs text-muted">
-              <span>{t("admin.narrationReady", { count: data.ready, books: data.books })}</span>
-              {data.failed ? (
-                <span>{t("admin.narrationFailed", { count: data.failed })}</span>
-              ) : null}
+              <span>{t("admin.panelsReady", { count: data.ready, books: data.books })}</span>
+              {data.failed ? <span>{t("admin.panelsFailed", { count: data.failed })}</span> : null}
             </div>
             <ProgressBar value={data.ready / data.books} />
           </div>
           {data.problem ? (
             <p role="status" className="text-sm text-accent">
-              {t(`admin.narrationProblem.${data.problem}`)}
+              {t(`admin.panelsProblem.${data.problem}`)}
             </p>
           ) : null}
           {data.waiting ? (
@@ -688,7 +686,7 @@ function NarrationCard() {
               <div className="min-w-0 flex-1">
                 {current ? (
                   <p className="truncate text-xs">
-                    {t("admin.narrationCurrent", {
+                    {t("admin.panelsCurrent", {
                       title: comicTitle(t, current),
                       page: Math.min(current.pages_done + 1, current.pages),
                       pages: current.pages,
@@ -696,23 +694,23 @@ function NarrationCard() {
                   </p>
                 ) : null}
                 <p className="text-xs text-faint">
-                  {t("admin.narrationWaiting", { count: data.waiting })}
+                  {t("admin.panelsWaiting", { count: data.waiting })}
                 </p>
               </div>
               <Button size="sm" variant="ghost" onClick={() => stop.mutate()}>
-                {t("admin.narrationStop")}
+                {t("admin.panelsStop")}
               </Button>
             </div>
           ) : null}
           {left(data) ? (
             <div className="flex flex-wrap items-end gap-3">
               {data.series.length ? (
-                <Field label={t("admin.narrationSeries")}>
+                <Field label={t("admin.panelsSeries")}>
                   <Select value={series} onChange={(e) => setSeries(e.target.value)}>
-                    <option value="">{t("admin.narrationAllSeries")}</option>
+                    <option value="">{t("admin.panelsAllSeries")}</option>
                     {data.series.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {t("admin.narrationSeriesOption", s)}
+                        {t("admin.panelsSeriesOption", s)}
                       </option>
                     ))}
                   </Select>
@@ -734,22 +732,22 @@ function NarrationCard() {
                     loading={generate.isPending && generate.variables !== null}
                     onClick={() => generate.mutate(batch)}
                   >
-                    {t("admin.narrationGenerate", { count: batch })}
+                    {t("admin.panelsGenerate", { count: batch })}
                   </Button>
                   <Button
                     loading={generate.isPending && generate.variables === null}
                     onClick={() => generate.mutate(null)}
                   >
-                    {t("admin.narrationAll", { count: missing })}
+                    {t("admin.panelsAll", { count: missing })}
                   </Button>
                 </>
               ) : (
-                <p className="py-2 text-sm text-muted">{t("admin.narrationDone")}</p>
+                <p className="py-2 text-sm text-muted">{t("admin.panelsDone")}</p>
               )}
             </div>
           ) : (
             <p className="text-sm text-muted">
-              {t(data.waiting ? "admin.narrationQueued" : "admin.narrationDone")}
+              {t(data.waiting ? "admin.panelsQueued" : "admin.panelsDone")}
             </p>
           )}
           {generate.error || stop.error ? (
@@ -762,7 +760,7 @@ function NarrationCard() {
 }
 
 /** Volumes neither ready nor asked for. */
-const left = (n: Schemas["NarrationOverview"]) => n.books - n.ready - n.waiting;
+const left = (n: Schemas["PanelsOverview"]) => n.books - n.ready - n.waiting;
 
 function EncodesCard() {
   const { t, i18n } = useTranslation();

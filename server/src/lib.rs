@@ -35,7 +35,7 @@ use crate::{
     db::Db,
     downloads::encode::Encoder,
     ffmpeg::FfmpegInfo,
-    library::{narration::Narration, scanner::ScanManager},
+    library::{panels::PanelFinder, scanner::ScanManager},
     metadata::tmdb::TmdbClient,
     playback::{signing::MediaSigner, transcode::TranscodeManager, trickplay::Trickplay},
 };
@@ -119,11 +119,10 @@ pub enum ResetAdmin {
         routes::books::page,
         routes::books::book_file,
         routes::books::cover,
-        routes::narration::narration_overview,
-        routes::narration::generate_narration,
-        routes::narration::stop_narration,
-        routes::narration::book_narration,
-        routes::narration::narration_sound,
+        routes::panels::panels_overview,
+        routes::panels::find_panels,
+        routes::panels::stop_panels,
+        routes::panels::book_panels,
         routes::collections::collections,
         routes::collections::collection,
         routes::home::report_progress,
@@ -206,8 +205,8 @@ pub struct AppState {
     pub encoder: Arc<Encoder>,
     /// Timeline thumbnails, made when first asked for (D99).
     pub trickplay: Arc<Trickplay>,
-    /// Comics read aloud, in batches an administrator starts (D134).
-    pub narration: Arc<Narration>,
+    /// Comics' panels, found in batches an administrator starts (D136).
+    pub panels: Arc<PanelFinder>,
 }
 
 impl AppState {
@@ -247,17 +246,15 @@ impl AppState {
             config.ffmpeg.clone(),
             ffmpeg.clone(),
         ));
-        let narration = Arc::new(Narration::new(
+        let panels = Arc::new(PanelFinder::new(
             db.clone(),
             config.media_dir.clone(),
-            config.data_dir.join("narration"),
-            config.narrator_url.as_deref(),
-            &config.default_language,
+            config.panels_url.as_deref(),
         ));
         Self {
             encoder,
             trickplay,
-            narration,
+            panels,
             tmdb,
             scans: Arc::new(ScanManager::default()),
             signer: MediaSigner::new(key),
@@ -351,7 +348,7 @@ fn header_layer(name: HeaderName, value: &'static str) -> SetResponseHeaderLayer
 
 pub fn app(state: AppState) -> Router {
     use routes::{
-        admin, auth, books, collections, downloads, home, library, me, narration, playback, system,
+        admin, auth, books, collections, downloads, home, library, me, panels, playback, system,
     };
 
     let api = Router::new()
@@ -441,11 +438,7 @@ pub fn app(state: AppState) -> Router {
         .route("/books/{id}", get(books::book))
         .route("/books/{id}/open", get(books::open))
         .route("/books/{id}/offline", get(books::offline))
-        .route("/books/{id}/narration", get(narration::book_narration))
-        .route(
-            "/books/narration/{token}/{name}",
-            get(narration::narration_sound),
-        )
+        .route("/books/{id}/panels", get(panels::book_panels))
         .route(
             "/books/{id}/downloaded",
             axum::routing::put(books::downloaded),
@@ -510,12 +503,9 @@ pub fn app(state: AppState) -> Router {
             post(playback::generate_trickplay),
         )
         .route("/admin/trickplay/queue", delete(playback::stop_trickplay))
-        .route("/admin/narration", get(narration::narration_overview))
-        .route(
-            "/admin/narration/generate",
-            post(narration::generate_narration),
-        )
-        .route("/admin/narration/queue", delete(narration::stop_narration))
+        .route("/admin/panels", get(panels::panels_overview))
+        .route("/admin/panels/generate", post(panels::find_panels))
+        .route("/admin/panels/queue", delete(panels::stop_panels))
         .route("/playback", post(playback::start))
         .route("/playback/stop", post(playback::stop))
         .route("/playback/trickplay", get(playback::trickplay))
