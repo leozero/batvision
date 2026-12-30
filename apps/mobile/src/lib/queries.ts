@@ -169,6 +169,16 @@ export const openBookQuery = (id: number) =>
     refetchOnReconnect: false,
   });
 
+/** A comic's panels, and the voice (D134). Its address expires like the pages'. */
+export const narrationQuery = (id: number) =>
+  queryOptions({
+    queryKey: ["narration", id],
+    queryFn: () => call(api().GET("/api/books/{id}/narration", { params: { path: { id } } })),
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+    refetchOnReconnect: false,
+  });
+
 /** What shows a book's progress. */
 export function invalidateBooks(qc: ReturnType<typeof useQueryClient>) {
   for (const key of ["books", "book", "book-series", "home"])

@@ -51,6 +51,21 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
+  narrator:
+    name: Narrator (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: narrator
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uvx ruff@0.14 check . && uvx ruff@0.14 format --check .
+      # The rules only: the models need a GPU.
+      - run: uv run --no-project --python 3.13 --with pytest --with wordfreq pytest
+      - run: uv lock --check --project reader && uv lock --check --project voice
+
   e2e:
     name: End-to-end + generated client
     runs-on: ubuntu-latest

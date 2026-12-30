@@ -450,6 +450,64 @@ test("a manga reads from right to left, two pages at a time, and resumes", async
   await expect(page.getByRole("button", { name: /non lu : Tome 1/ })).toBeAttached();
 });
 
+test("a comic prepared by the admin is read panel by panel, aloud", async () => {
+  await page.goto("/admin?tab=encodes");
+  await expect(page.getByText("0 tome sur 2 est prêt")).toBeVisible();
+  await page.getByLabel("Série").selectOption({ label: "Akira (0/2)" });
+  await page.getByRole("button", { name: "Tout préparer (2)" }).click();
+  await expect(page.getByText("2 tomes sur 2 sont prêts")).toBeVisible();
+  await expect(page.getByText("Tout est prêt.")).toBeVisible();
+
+  await page.goto("/books");
+  await page.getByRole("link", { name: /Akira/ }).click();
+  await page.getByRole("link", { name: /Tome 1/ }).click();
+  await expect(position()).toHaveText("1 / 6");
+  await page.getByRole("button", { name: "Réglages de lecture" }).click();
+  const mp3 = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Télécharger la lecture (MP3)" }).click();
+  expect((await mp3).suggestedFilename()).toBe("Akira 1.mp3");
+  await page.getByRole("button", { name: "Case par case" }).click();
+  await page.keyboard.press("Escape");
+
+  // The right panel first: enlarged, whole on screen, with something around it.
+  const panel = page.getByTestId("panel");
+  const place = async () => {
+    const box = await panel.boundingBox();
+    if (!box) throw new Error("no panel");
+    return box;
+  };
+  await expect.poll(async () => (await place()).height).toBeCloseTo(0.8 * 900, 0);
+  const first = await place();
+  expect(first.y).toBeGreaterThanOrEqual(0);
+  await expect(page.getByTestId("bubble")).toBeVisible();
+
+  // The next key goes to the left panel, and says it.
+  const said = page.waitForResponse((r) => /\/narration\/.+\/\d+-\d+\.mp3$/.test(r.url()));
+  await page.keyboard.press("ArrowLeft");
+  expect([200, 206]).toContain((await said).status());
+  await expect.poll(async () => (await place()).x).toBeLessThan(first.x);
+  await expect(position()).toHaveText("1 / 6");
+  // So does a click on most of the screen, here to the next page. And back.
+  await page.mouse.click(600, 450);
+  await expect(position()).toHaveText("2 / 6");
+  await page.keyboard.press("ArrowRight");
+  await expect(position()).toHaveText("1 / 6");
+  await expect.poll(async () => (await place()).x).toBeLessThan(first.x);
+
+  // By itself, to the end of the volume.
+  await page.keyboard.press("End");
+  await expect(position()).toHaveText("6 / 6");
+  await page.getByRole("button", { name: "Afficher ou masquer" }).click();
+  await page.getByRole("button", { name: "Enchaîner les cases" }).click();
+  await expect(page.getByTestId("reader-end")).toBeVisible({ timeout: 10_000 });
+
+  // The other books keep whole pages; this one goes back to them.
+  await page.getByRole("button", { name: "Réglages de lecture" }).click();
+  await page.getByRole("button", { name: "Auto", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+});
+
 test("an ebook turns its pages, follows its links and runs nothing", async () => {
   const violations: string[] = [];
   page.on("pageerror", (e) => violations.push(e.message));

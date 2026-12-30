@@ -15,12 +15,19 @@ export function shortTitle(t: Translate, book: Book): string {
   return (book.format === "cbz" && volumeLabel(t, book.number)) || book.title;
 }
 
-/** A book anywhere else: "Berserk · Tome 12". */
-export function fullTitle(t: Translate, book: Book): string {
-  if (book.format === "epub") return book.title;
-  const volume = volumeLabel(t, book.number);
-  const title = book.series_title ?? book.title;
+/** A comic anywhere else: "Berserk · Tome 12". */
+export function comicTitle(
+  t: Translate,
+  comic: Pick<Book, "title" | "series_title" | "number">,
+): string {
+  const volume = volumeLabel(t, comic.number);
+  const title = comic.series_title ?? comic.title;
   return volume ? `${title} · ${volume}` : title;
+}
+
+/** A book anywhere else: a comic by its volume, an ebook by its title. */
+export function fullTitle(t: Translate, book: Book): string {
+  return book.format === "epub" ? book.title : comicTitle(t, book);
 }
 
 /** What the title leaves out: a comic's own title, an ebook's volume or author. */

@@ -1,3 +1,4 @@
+import { comicTitle } from "@batvision/core/books";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
@@ -43,6 +44,7 @@ import {
   invitationsQuery,
   librariesQuery,
   meQuery,
+  narrationAdminQuery,
   scansQuery,
   systemQuery,
   trickplayAdminQuery,
@@ -92,6 +94,7 @@ export function AdminPage() {
         <TabPanel value="encodes" className="space-y-6">
           <EncodesCard />
           <TrickplayCard />
+          <NarrationCard />
         </TabPanel>
         <TabPanel value="system" className="space-y-6">
           <SystemCard />
@@ -627,6 +630,139 @@ function TrickplayCard() {
     </Card>
   );
 }
+
+/** Comics read aloud (D134): batches of volumes, of one series or of all. */
+function NarrationCard() {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const { data } = useQuery(narrationAdminQuery);
+  const [size, setSize] = useState("5");
+  const [series, setSeries] = useState("");
+  const refresh = () => qc.invalidateQueries({ queryKey: narrationAdminQuery.queryKey });
+  const generate = useMutation({
+    meta: { inlineError: true },
+    mutationFn: (count: number | null) =>
+      call(
+        api.POST("/api/admin/narration/generate", {
+          body: { count, series_id: series ? Number(series) : null },
+        }),
+      ),
+    onSuccess: refresh,
+  });
+  const stop = useMutation({
+    meta: { inlineError: true },
+    mutationFn: () => call(api.DELETE("/api/admin/narration/queue")),
+    onSuccess: refresh,
+  });
+  // Nothing to read aloud on this server.
+  if (data && !data.books) return null;
+  const chosen = data?.series.find((s) => String(s.id) === series);
+  const missing = chosen ? chosen.books - chosen.ready : data ? left(data) : 0;
+  const batch = Math.min(Math.max(1, Math.floor(Number(size) || 0)), missing);
+  const { current } = data ?? {};
+  return (
+    <Card title={t("admin.narration")} description={t("admin.narrationHint")}>
+      {!data ? (
+        <Spinner />
+      ) : !data.available ? (
+        <p className="text-sm text-muted">{t("admin.narrationOff")}</p>
+      ) : (
+        <div className="space-y-4">
+          <div>
+            <div className="mb-1.5 flex flex-wrap justify-between gap-x-4 text-xs text-muted">
+              <span>{t("admin.narrationReady", { count: data.ready, books: data.books })}</span>
+              {data.failed ? (
+                <span>{t("admin.narrationFailed", { count: data.failed })}</span>
+              ) : null}
+            </div>
+            <ProgressBar value={data.ready / data.books} />
+          </div>
+          {data.problem ? (
+            <p role="status" className="text-sm text-accent">
+              {t(`admin.narrationProblem.${data.problem}`)}
+            </p>
+          ) : null}
+          {data.waiting ? (
+            <div className="flex items-center gap-3 text-sm">
+              <Spinner className="size-4" />
+              <div className="min-w-0 flex-1">
+                {current ? (
+                  <p className="truncate text-xs">
+                    {t("admin.narrationCurrent", {
+                      title: comicTitle(t, current),
+                      page: Math.min(current.pages_done + 1, current.pages),
+                      pages: current.pages,
+                    })}
+                  </p>
+                ) : null}
+                <p className="text-xs text-faint">
+                  {t("admin.narrationWaiting", { count: data.waiting })}
+                </p>
+              </div>
+              <Button size="sm" variant="ghost" onClick={() => stop.mutate()}>
+                {t("admin.narrationStop")}
+              </Button>
+            </div>
+          ) : null}
+          {left(data) ? (
+            <div className="flex flex-wrap items-end gap-3">
+              {data.series.length ? (
+                <Field label={t("admin.narrationSeries")}>
+                  <Select value={series} onChange={(e) => setSeries(e.target.value)}>
+                    <option value="">{t("admin.narrationAllSeries")}</option>
+                    {data.series.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {t("admin.narrationSeriesOption", s)}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : null}
+              {missing ? (
+                <>
+                  <Field label={t("admin.trickplayBatch")}>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={size}
+                      onChange={(e) => setSize(e.target.value)}
+                      className="w-28"
+                    />
+                  </Field>
+                  <Button
+                    variant="primary"
+                    loading={generate.isPending && generate.variables !== null}
+                    onClick={() => generate.mutate(batch)}
+                  >
+                    {t("admin.narrationGenerate", { count: batch })}
+                  </Button>
+                  <Button
+                    loading={generate.isPending && generate.variables === null}
+                    onClick={() => generate.mutate(null)}
+                  >
+                    {t("admin.narrationAll", { count: missing })}
+                  </Button>
+                </>
+              ) : (
+                <p className="py-2 text-sm text-muted">{t("admin.narrationDone")}</p>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-muted">
+              {t(data.waiting ? "admin.narrationQueued" : "admin.narrationDone")}
+            </p>
+          )}
+          {generate.error || stop.error ? (
+            <ErrorText>{errorText(t, generate.error ?? stop.error)}</ErrorText>
+          ) : null}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** Volumes neither ready nor asked for. */
+const left = (n: Schemas["NarrationOverview"]) => n.books - n.ready - n.waiting;
 
 function EncodesCard() {
   const { t, i18n } = useTranslation();

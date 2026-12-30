@@ -13,6 +13,8 @@ services:
       BATVISION_TRUST_PROXY: "true"
       BATVISION_TMDB_TOKEN: ${TMDB_TOKEN:-}
       BATVISION_DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-fr-FR}
+      # http://narrator:8421 with the `narrator` profile below; empty, the feature is off.
+      BATVISION_NARRATOR_URL: ${NARRATOR_URL:-}
     volumes:
       - ${MEDIA_PATH:?set MEDIA_PATH to your media library}:/media:ro
       - ${DATA_PATH:-./data}:/data
@@ -24,3 +26,24 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu, video]
+
+  # Reads comics aloud (D134). Off unless COMPOSE_PROFILES holds `narrator`. Only the
+  # server talks to it: no domain, no published port.
+  narrator:
+    image: ghcr.io/${GHCR_OWNER}/batvision-narrator:${BATVISION_TAG:-latest}
+    profiles: [narrator]
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    init: true
+    expose:
+      - "8421"
+    volumes:
+      # Libraries and models, 20 GB: downloaded again if lost.
+      - ${NARRATOR_PATH:-./narrator-models}:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

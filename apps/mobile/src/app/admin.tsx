@@ -1,3 +1,4 @@
+import { comicTitle } from "@batvision/core/books";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import {
@@ -35,6 +36,7 @@ import { meQuery } from "../lib/queries";
 import { ui } from "../lib/scale";
 import { session } from "../lib/session";
 import { TV_EDGE, tvTail } from "../lib/tv";
+import { Chips } from "../reader/frame";
 
 /**
  * The administration on the phone: what an admin checks or starts from the couch —
@@ -74,6 +76,7 @@ export default function Admin() {
             <Users />
             <Encodes />
             <Thumbnails />
+            <Narration />
             <System />
           </>
         )}
@@ -511,6 +514,130 @@ function Thumbnails() {
       ) : !busy ? (
         <Text className="text-muted">{t("admin.trickplayDone")}</Text>
       ) : null}
+      <ErrorText>{errorText(generate.error ?? stop.error)}</ErrorText>
+    </Section>
+  );
+}
+
+/** Comics read aloud (D134): batches of volumes, of one series or of all. */
+function Narration() {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const errorText = useErrorText();
+  const { data } = useQuery({
+    queryKey: ["admin", "narration"],
+    queryFn: () => call(api().GET("/api/admin/narration")),
+    refetchInterval: (q) => (q.state.data?.waiting || q.state.data?.current ? 3000 : false),
+  });
+  const [size, setSize] = useState("5");
+  const [series, setSeries] = useState<number | null>(null);
+  const refresh = () => qc.invalidateQueries({ queryKey: ["admin", "narration"] });
+  const generate = useMutation({
+    mutationFn: (count: number | null) =>
+      call(api().POST("/api/admin/narration/generate", { body: { count, series_id: series } })),
+    onSuccess: refresh,
+  });
+  const stop = useMutation({
+    mutationFn: () => call(api().DELETE("/api/admin/narration/queue")),
+    onSuccess: refresh,
+  });
+  // Nothing to read aloud on this server.
+  if (!data?.books) return null;
+  if (!data.available)
+    return (
+      <Section title={t("admin.narration")} hint={t("admin.narrationHint")}>
+        <Text className="text-muted">{t("admin.narrationOff")}</Text>
+      </Section>
+    );
+  const left = data.books - data.ready - data.waiting;
+  const chosen = data.series.find((s) => s.id === series);
+  const missing = chosen ? chosen.books - chosen.ready : left;
+  const batch = Math.min(Math.max(1, Math.floor(Number(size) || 0)), missing);
+  const { current } = data;
+  return (
+    <Section title={t("admin.narration")} hint={t("admin.narrationHint")}>
+      <View className="gap-1.5">
+        <Text className="text-xs text-muted">
+          {t("admin.narrationReady", { count: data.ready, books: data.books })}
+          {data.failed ? ` · ${t("admin.narrationFailed", { count: data.failed })}` : ""}
+        </Text>
+        <ProgressBar value={data.ready / data.books} />
+      </View>
+      {data.problem ? (
+        <Text className="text-sm text-accent">{t(`admin.narrationProblem.${data.problem}`)}</Text>
+      ) : null}
+      {data.waiting ? (
+        <View className="flex-row items-center gap-3">
+          <View className="min-w-0 flex-1">
+            {current ? (
+              <Text numberOfLines={2} className="text-xs text-fg">
+                {t("admin.narrationCurrent", {
+                  title: comicTitle(t, current),
+                  page: Math.min(current.pages_done + 1, current.pages),
+                  pages: current.pages,
+                })}
+              </Text>
+            ) : null}
+            <Text className="text-xs text-faint">
+              {t("admin.narrationWaiting", { count: data.waiting })}
+            </Text>
+          </View>
+          <Button testID="narration-stop" onPress={() => stop.mutate()}>
+            {t("admin.narrationStop")}
+          </Button>
+        </View>
+      ) : null}
+      {left ? (
+        <View className="gap-3">
+          {data.series.length ? (
+            <Chips
+              label={t("admin.narrationSeries")}
+              value={String(series ?? "")}
+              onChange={(id) => setSeries(id ? Number(id) : null)}
+              options={[
+                { value: "", label: t("admin.narrationAllSeries") },
+                ...data.series.map((s) => ({
+                  value: String(s.id),
+                  label: t("admin.narrationSeriesOption", s),
+                })),
+              ]}
+            />
+          ) : null}
+          {missing ? (
+            <>
+              <Field label={t("admin.trickplayBatch")}>
+                <Input
+                  testID="narration-batch"
+                  keyboardType="number-pad"
+                  value={size}
+                  onChangeText={setSize}
+                />
+              </Field>
+              <Button
+                testID="narration-generate"
+                variant="primary"
+                loading={generate.isPending && generate.variables !== null}
+                onPress={() => generate.mutate(batch)}
+              >
+                {t("admin.narrationGenerate", { count: batch })}
+              </Button>
+              <Button
+                testID="narration-all"
+                loading={generate.isPending && generate.variables === null}
+                onPress={() => generate.mutate(null)}
+              >
+                {t("admin.narrationAll", { count: missing })}
+              </Button>
+            </>
+          ) : (
+            <Text className="text-muted">{t("admin.narrationDone")}</Text>
+          )}
+        </View>
+      ) : (
+        <Text className="text-muted">
+          {t(data.waiting ? "admin.narrationQueued" : "admin.narrationDone")}
+        </Text>
+      )}
       <ErrorText>{errorText(generate.error ?? stop.error)}</ErrorText>
     </Section>
   );
