@@ -99,7 +99,7 @@ fn expiry() -> i64 {
     (now() / DAY + 2) * DAY
 }
 
-fn token(state: &AppState, book: &Book) -> String {
+pub(super) fn token(state: &AppState, book: &Book) -> String {
     token_for(state, book.id, book.modified_at)
 }
 
@@ -314,7 +314,7 @@ async fn load_summary(state: &AppState, id: i64) -> ApiResult<Option<String>> {
         .await?)
 }
 
-async fn load_book(state: &AppState, user_id: i64, id: i64) -> ApiResult<Book> {
+pub(super) async fn load_book(state: &AppState, user_id: i64, id: i64) -> ApiResult<Book> {
     books::load(&state.db, user_id, Some(id), None)
         .await?
         .pop()
@@ -428,6 +428,8 @@ pub struct OpenBook {
     pub pages_url: Option<String>,
     pub pages: Vec<PageSize>,
     pub epub: Option<EpubContent>,
+    /// Pages, from the first, that can be read panel by panel and aloud (D134).
+    pub narrated_pages: i64,
     pub previous_id: Option<i64>,
     pub next_id: Option<i64>,
 }
@@ -483,7 +485,10 @@ pub async fn open(
                 *document = format!("/api/books/files/{token}{document}");
             }
         }
-        None => open.pages_url = Some(format!("/api/books/pages/{token}")),
+        None => {
+            open.pages_url = Some(format!("/api/books/pages/{token}"));
+            open.narrated_pages = state.narration.done(id).await?.map_or(0, |(n, ..)| n);
+        }
     }
     Ok(Json(open))
 }
@@ -543,6 +548,7 @@ async fn open_book(state: &AppState, user_id: i64, book: &Book) -> ApiResult<Ope
         section: book.section,
         section_progress: book.section_progress,
         pages_url: None,
+        narrated_pages: 0,
         pages,
         epub,
         previous_id,

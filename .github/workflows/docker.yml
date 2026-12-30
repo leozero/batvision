@@ -15,6 +15,7 @@ on:
       - Dockerfile
       - .dockerignore
       - .github/workflows/docker.yml
+      - narrator/**
   workflow_dispatch:
 
 permissions:
@@ -31,6 +32,13 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - image: batvision
+            context: .
+          - image: batvision-narrator
+            context: narrator
     env:
       # The commit CI checked, not whatever main is now.
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
@@ -57,7 +65,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ghcr.io/${{ github.repository_owner }}/batvision
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
           tags: |
             type=raw,value=latest,enable=${{ github.event_name == 'workflow_run' }}
             type=raw,value=sha-${{ steps.short.outputs.sha }}
@@ -66,12 +74,12 @@ jobs:
             org.opencontainers.image.revision=${{ env.SHA }}
       - uses: docker/build-push-action@v7
         with:
-          context: .
+          context: ${{ matrix.context }}
           # The media server (RTX 5060) is x86_64.
           platforms: linux/amd64
           push: ${{ env.PUSH == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
+          cache-from: type=gha,scope=${{ matrix.image }}
           # Pull requests read the cache but don't fill the quota with their layers.
-          cache-to: ${{ env.PUSH == 'true' && 'type=gha,mode=max' || '' }}
+          cache-to: ${{ env.PUSH == 'true' && format('type=gha,mode=max,scope={0}', matrix.image) || '' }}

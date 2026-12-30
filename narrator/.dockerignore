@@ -1,0 +1,6 @@
+tests
+pytest.ini
+ruff.toml
+**/__pycache__
+**/.venv
+.pytest_cache

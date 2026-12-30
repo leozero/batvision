@@ -147,12 +147,15 @@ export function BarButton({
   label,
   onPress,
   disabled,
+  selected,
   testID,
   children,
 }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  /** On or off, for a button that switches something. */
+  selected?: boolean;
   testID?: string;
   children: ReactNode;
 }) {
@@ -161,6 +164,7 @@ export function BarButton({
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled, selected }}
       disabled={disabled}
       onPress={onPress}
       className={`size-11 items-center justify-center rounded-full active:opacity-60 ${disabled ? "opacity-30" : ""}`}

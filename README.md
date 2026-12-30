@@ -15,6 +15,7 @@ Self-hosted media server (movies, TV series, books and comics), rewritten from s
 | `apps/web/`            | Web client (React, Vite)                                                       | GPL-3.0  |
 | `apps/desktop/`        | Desktop app (Electron): the web client plus downloads                          | GPL-3.0  |
 | `apps/mobile/`         | Android, Android TV and iOS app (Expo, React Native), Kotlin and Swift engines | GPL-3.0  |
+| `narrator/`            | Optional service that reads comics aloud (Python, GPU)                         | AGPL-3.0 |
 | `packages/api-client/` | TypeScript client generated from the OpenAPI description                       | GPL-3.0  |
 | `packages/bridge/`     | Types shared by the desktop app and the web client                             | GPL-3.0  |
 | `packages/core/`       | Pure logic shared by the clients (formats, quality)                            | GPL-3.0  |
@@ -120,6 +121,12 @@ cargo test --manifest-path server/Cargo.toml
 pnpm --filter @batvision/web build && pnpm --filter @batvision/web test:e2e
 ```
 
+The narrator's own rules (reading order, text), without a GPU:
+
+```bash
+cd narrator && uv run --no-project --python 3.13 --with pytest --with wordfreq pytest
+```
+
 The desktop scenario (needs ffmpeg; on Linux, run it under `xvfb-run`):
 
 ```bash
@@ -174,6 +181,7 @@ pnpm --filter @batvision/api-client generate
 | `BATVISION_MAX_USER_TRANSCODES`   | `3`            | Live transcodes per user; a new one stops that user's oldest                                                                                               |
 | `BATVISION_SETUP_TOKEN`           | —              | Fixed first-run setup token (16+ characters) instead of a random one                                                                                       |
 | `BATVISION_RESET_ADMIN`           | —              | Username of a locked-out administrator: at startup, gives the account a temporary password (printed in the logs) and removes its 2FA. Remove it afterwards |
+| `BATVISION_NARRATOR_URL`          | —              | Address of the narrator, which reads comics aloud ([below](#reading-comics-aloud)). Without it, the feature is off                                         |
 | `RUST_LOG`                        | `info`         | Log level                                                                                                                                                  |
 
 ## Deployment (Dokploy)
@@ -184,6 +192,17 @@ pnpm --filter @batvision/api-client generate
 4. **Variables:** copy [.env.example](.env.example) into the _Environment_ tab and adjust the paths.
 5. **Domain:** add your domain on the `batvision` service, port `8420`, with HTTPS. Dokploy configures Traefik.
 6. **Check:** `https://<domain>/` should show the server version.
+
+### Reading comics aloud
+
+Optional. The narrator finds the panels and bubbles of comics and reads them aloud, in batches an administrator starts from Administration. It needs an NVIDIA card with 16 GB of memory, 13.5 of them free while it works, and 25 GB of disk.
+
+1. In the _Environment_ tab, set `COMPOSE_PROFILES=narrator`, `NARRATOR_URL=http://narrator:8421` and `NARRATOR_PATH`, a folder that belongs to `PUID`.
+2. Deploy. The first start downloads the libraries, the first batch the models: Administration says what it is waiting for.
+
+It takes the card's memory only while it works, and waits when another program fills it. Count 10 to 30 minutes per volume, and about 20 MB of MP3 in the data folder. Texts are best read in French; the voice also speaks English, German, Italian, Portuguese and Spanish.
+
+Panel detection by [Manga Panel Detector](https://huggingface.co/forkger/manga-panel-rfdetr) (forkger), trained on [Manga109-s](http://www.manga109.org/). Bubbles by [comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector) (ogkalu), reading by [PaddleOCR-VL](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.5), voice by [Qwen3-TTS](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base). All under Apache 2.0, downloaded from their authors. The narrator's voice was made up by Qwen3-TTS from a description: it is nobody's.
 
 ## First launch
 

@@ -38,3 +38,7 @@ dist/
 /apps/mobile/playwright-report/
 /apps/mobile/test-results/
 /apps/mobile/maestro-output/
+
+# Narrator: local Python leftovers
+__pycache__/
+.pytest_cache/

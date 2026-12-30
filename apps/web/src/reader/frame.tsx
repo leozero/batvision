@@ -338,6 +338,7 @@ export function TapZones({
   onMiddle,
   onPoint,
   leftIsNext,
+  byPanel,
 }: {
   /** Without sides (scrolling), the middle takes the whole surface. */
   onLeft?: () => void;
@@ -346,6 +347,8 @@ export function TapZones({
   /** Asked first what's under a click (a link); true when it took care of it. */
   onPoint?: (x: number, y: number) => boolean;
   leftIsNext?: boolean;
+  /** Panel by panel, taps mostly go on: that side takes half of the screen. */
+  byPanel?: boolean;
 }) {
   const { t } = useTranslation();
   const start = useRef<{ x: number; y: number } | null>(null);
@@ -367,6 +370,20 @@ export function TapZones({
       className={cx("h-full cursor-default outline-none", className)}
     />
   );
+  const side = (next: boolean) =>
+    zone(
+      t(
+        byPanel
+          ? next
+            ? "reader.nextPanel"
+            : "reader.previousPanel"
+          : next
+            ? "reader.nextPage"
+            : "reader.previousPage",
+      ),
+      (next === !!leftIsNext ? onLeft : onRight) ?? onMiddle,
+      byPanel ? (next ? "w-1/2" : "w-1/4") : "w-[30%]",
+    );
   return (
     <div
       className="absolute inset-0 z-10 flex select-none"
@@ -392,13 +409,9 @@ export function TapZones({
         (dx < 0 ? onRight : onLeft)();
       }}
     >
-      {onLeft
-        ? zone(t(leftIsNext ? "reader.nextPage" : "reader.previousPage"), onLeft, "w-[30%]")
-        : null}
+      {onLeft ? side(!!leftIsNext) : null}
       {zone(t("reader.toggleControls"), onMiddle, "flex-1")}
-      {onRight
-        ? zone(t(leftIsNext ? "reader.previousPage" : "reader.nextPage"), onRight, "w-[30%]")
-        : null}
+      {onRight ? side(!leftIsNext) : null}
     </div>
   );
 }

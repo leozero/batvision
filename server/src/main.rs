@@ -38,6 +38,7 @@ async fn main() -> anyhow::Result<()> {
     state.transcodes.clean();
     state.transcodes.clone().spawn_reaper();
     state.trickplay.clone().spawn();
+    state.narration.clone().spawn();
     if let Some(token) = state.init_setup_token().await? {
         tracing::warn!(
             "no account exists yet: create the first administrator with setup token {token}"

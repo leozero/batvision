@@ -169,6 +169,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/narration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["narration_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/narration/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Has comics read aloud in the background, one at a time. */
+        post: operations["generate_narration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/narration/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Empties the queue. What is done of the comic being made is kept. */
+        delete: operations["stop_narration"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/scans": {
         parameters: {
             query?: never;
@@ -522,6 +572,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/books/narration/{token}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lines that follow each other (`<start>-<end>.mp3`), or the whole comic (`book.mp3`). */
+        get: operations["narration_sound"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/books/pages/{token}/{page}": {
         parameters: {
             query?: never;
@@ -615,6 +682,23 @@ export interface paths {
         get?: never;
         /** This device has the book. */
         put: operations["downloaded"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/books/{id}/narration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A comic's panels and lines, page by page. */
+        get: operations["book_narration"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -1593,6 +1677,17 @@ export interface components {
         };
         /** @enum {string} */
         BookKind: "cbz" | "epub";
+        BookNarration: {
+            /**
+             * @description The sound from one byte to another is at `{audio_url}/{start}-{end}.mp3`: cut where
+             *     lines start and end, at 64 kbit/s throughout, so that bytes tell the time (8 a ms).
+             */
+            audio_url: string;
+            /** @description The whole comic as one MP3, once made. `?download=true` saves it. */
+            mp3_url?: string | null;
+            /** @description From the first page. Shorter than the book while it is being made. */
+            pages: components["schemas"]["NarratedPage"][];
+        };
         /** @enum {string} */
         BookProblem: "protected" | "unreadable";
         BookProgress: {
@@ -1963,6 +2058,19 @@ export interface components {
             /** Format: int64 */
             size_bytes: number;
         };
+        GenerateNarration: {
+            /**
+             * Format: int64
+             * @description How many comics to add to the queue, the series being read first; all those left
+             *     when absent.
+             */
+            count?: number | null;
+            /**
+             * Format: int64
+             * @description Only the volumes of this series.
+             */
+            series_id?: number | null;
+        };
         GenerateTrickplay: {
             /**
              * Format: int64
@@ -2196,6 +2304,81 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        NarratedLine: {
+            /** @description Its bubble. */
+            area: number[];
+            /** Format: int64 */
+            end: number;
+            /** @description Index in the page's panels; `None` when the page has none. */
+            panel?: number | null;
+            /**
+             * Format: int64
+             * @description Where it is in the book's MP3, in bytes.
+             */
+            start: number;
+            text: string;
+        };
+        /** @description A page's panels and lines, in reading order. */
+        NarratedPage: {
+            lines: components["schemas"]["NarratedLine"][];
+            panels: number[][];
+        };
+        /** @description The book being made. */
+        NarrationInProgress: {
+            /** Format: int64 */
+            book_id: number;
+            /**
+             * Format: double
+             * @description Volume or issue number.
+             */
+            number?: number | null;
+            /** Format: int64 */
+            pages: number;
+            /** Format: int64 */
+            pages_done: number;
+            series_title?: string | null;
+            title: string;
+        };
+        NarrationOverview: {
+            /** @description Whether this server has a narrator (`BATVISION_NARRATOR_URL`). */
+            available: boolean;
+            /**
+             * Format: int64
+             * @description Comics that can be read aloud.
+             */
+            books: number;
+            current?: components["schemas"]["NarrationInProgress"] | null;
+            /** Format: int64 */
+            failed: number;
+            problem?: components["schemas"]["NarratorProblem"] | null;
+            /** Format: int64 */
+            ready: number;
+            series: components["schemas"]["NarrationSeries"][];
+            /**
+             * Format: int64
+             * @description In the queue, the one being made included.
+             */
+            waiting: number;
+        };
+        NarrationQueued: {
+            /** Format: int64 */
+            queued: number;
+        };
+        /** @description How the comics of a series stand, or those without one. */
+        NarrationSeries: {
+            /** Format: int64 */
+            books: number;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            ready: number;
+            title: string;
+        };
+        /**
+         * @description What keeps the narrator from working.
+         * @enum {string}
+         */
+        NarratorProblem: "unreachable" | "starting" | "gpu_busy";
         /** @description What a device keeps with the file, to read it without the server. */
         OfflineBook: {
             /** @description The file this describes, as in the download plan. */
@@ -2231,6 +2414,11 @@ export interface components {
         OpenBook: {
             book: components["schemas"]["BookSummary"];
             epub?: components["schemas"]["EpubContent"] | null;
+            /**
+             * Format: int64
+             * @description Pages, from the first, that can be read panel by panel and aloud (D134).
+             */
+            narrated_pages: number;
             /** Format: int64 */
             next_id?: number | null;
             pages: components["schemas"]["PageSize"][];
@@ -3277,6 +3465,73 @@ export interface operations {
             };
         };
     };
+    narration_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NarrationOverview"];
+                };
+            };
+        };
+    };
+    generate_narration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateNarration"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NarrationQueued"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    stop_narration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_scans: {
         parameters: {
             query?: never;
@@ -3930,6 +4185,43 @@ export interface operations {
             };
         };
     };
+    narration_sound: {
+        parameters: {
+            query?: {
+                /** @description Save the whole book as a file rather than play it. */
+                download?: boolean;
+            };
+            header?: never;
+            path: {
+                token: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/mpeg": unknown;
+                };
+            };
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     page: {
         parameters: {
             query?: never;
@@ -4098,6 +4390,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    book_narration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookNarration"];
+                };
             };
             404: {
                 headers: {

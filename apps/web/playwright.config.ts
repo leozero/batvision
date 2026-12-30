@@ -7,6 +7,7 @@ import { writeBooks } from "./e2e/book-fixtures";
 
 const port = 8421;
 const tmdbPort = 8422;
+const narratorPort = 8423;
 export const SETUP_TOKEN = "E2E-SETUP-TOKEN-0123456789";
 
 // One fresh server state per run. Set once in the main process; workers inherit it.
@@ -82,6 +83,12 @@ export default defineConfig({
       env: { FAKE_TMDB_PORT: String(tmdbPort) },
     },
     {
+      command: "node e2e/fake-narrator.mjs",
+      url: `http://127.0.0.1:${narratorPort}/health`,
+      reuseExistingServer: false,
+      env: { FAKE_NARRATOR_PORT: String(narratorPort) },
+    },
+    {
       command: "cargo run --quiet --manifest-path ../../server/Cargo.toml",
       url: `http://127.0.0.1:${port}/api/health`,
       reuseExistingServer: false,
@@ -99,6 +106,7 @@ export default defineConfig({
         BATVISION_SETUP_TOKEN: SETUP_TOKEN,
         BATVISION_TMDB_TOKEN: "e2e-token",
         BATVISION_TMDB_API_URL: `http://127.0.0.1:${tmdbPort}`,
+        BATVISION_NARRATOR_URL: `http://127.0.0.1:${narratorPort}`,
       },
     },
   ],

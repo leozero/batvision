@@ -310,7 +310,8 @@ describe("a downloads folder on a disk that isn't there (D113)", () => {
     await engine.sync();
     expect(engine.state().folderMissing).toBe(true);
     await engine.setFolder(folder);
-    await settle();
+    // The sync it starts goes on by itself, longer than a moment on a busy machine.
+    await vi.waitFor(() => expect(engine.state().items[0]?.status).toBe("done"), 5000);
     expect(engine.state().folderMissing).toBe(false);
     expect(calls.file).toBe(1);
     expect(existsSync(join(folder, "movie-1", VIDEO))).toBe(true);
