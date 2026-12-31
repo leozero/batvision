@@ -4,6 +4,7 @@ import { AppState } from "react-native";
 import { api, call, type Schemas } from "../lib/api";
 import { invalidateBooks } from "../lib/queries";
 import { BatvisionSync } from "../lib/sync";
+import { IS_TV } from "../lib/tv";
 
 type Position = Schemas["BookProgressRequest"];
 
@@ -61,7 +62,7 @@ export function useProgress(
       void sending.then(() => {
         invalidateBooks(qc);
         // The next volume to keep may have changed: fetched now, not at the next sync (D133).
-        if (finished.current) BatvisionSync.syncNow();
+        if (finished.current && !IS_TV) BatvisionSync.syncNow();
       });
     };
   }, [flush, id, kept, qc]);

@@ -45,8 +45,8 @@ pub struct Config {
     pub max_transcodes_per_user: usize,
     /// Live transcodes for the whole server: beyond it playback that needs one is refused.
     pub max_transcodes: usize,
-    /// The narrator that reads comics aloud (`narrator/`). Without it, the feature is off.
-    pub narrator_url: Option<String>,
+    /// The service that finds comics' panels (`panels/`). Without it, the feature is off.
+    pub panels_url: Option<String>,
 }
 
 impl Config {
@@ -103,7 +103,7 @@ impl Config {
             // encode per stream would stall the others anyway.
             max_transcodes: positive(&get("BATVISION_MAX_TRANSCODES", "8"))
                 .context("BATVISION_MAX_TRANSCODES must be a number of at least 1")?,
-            narrator_url: lookup("BATVISION_NARRATOR_URL").filter(|u| !u.trim().is_empty()),
+            panels_url: lookup("BATVISION_PANELS_URL").filter(|u| !u.trim().is_empty()),
         })
     }
 }
@@ -137,7 +137,7 @@ impl std::fmt::Debug for Config {
             .field("min_free_gb", &self.min_free_gb)
             .field("max_transcodes_per_user", &self.max_transcodes_per_user)
             .field("max_transcodes", &self.max_transcodes)
-            .field("narrator_url", &self.narrator_url)
+            .field("panels_url", &self.panels_url)
             .finish()
     }
 }

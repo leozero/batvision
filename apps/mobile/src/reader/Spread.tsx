@@ -1,4 +1,12 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
 import { View } from "react-native";
 import {
   GestureDetector,
@@ -23,6 +31,11 @@ const DOUBLE_TAP_MS = 260;
 const NEVER = 100_000;
 /** The part of the screen, on each side, where a tap turns the page. */
 const SIDE = 0.28;
+/** The part of the screen a key scrolls: the last lines stay in sight. */
+const SCROLL = 0.8;
+
+/** For the remote (D137): goes down or up a page taller than the screen; false at its end. */
+export type Scroller = { scroll: (by: 1 | -1) => boolean };
 
 /**
  * The page or pages on screen: pinched or tapped twice to enlarge, dragged to look around,
@@ -35,6 +48,7 @@ export function Spread({
   onSide,
   onMiddle,
   onZoom,
+  scroller,
   children,
 }: {
   screen: Size;
@@ -46,6 +60,7 @@ export function Spread({
   onMiddle: () => void;
   /** Enlarged: the list must not take the drag. */
   onZoom: (zoomed: boolean) => void;
+  scroller?: Ref<Scroller>;
   children: (zoomed: boolean) => ReactNode;
 }) {
   const [zoomed, setZoomed] = useState(false);
@@ -72,6 +87,16 @@ export function Spread({
     y.value = top;
     if (zoomed) zoom(false);
   }, [active, zoomed, zoom, top, scale, x, y]);
+
+  useImperativeHandle(scroller, () => ({
+    scroll: (by) => {
+      const from = { scale: scale.value, x: x.value, y: y.value };
+      const to = settle({ ...from, y: from.y - by * SCROLL * screen.height }, content, screen);
+      if (Math.abs(to.y - from.y) < 1) return false;
+      y.value = withTiming(to.y);
+      return true;
+    },
+  }));
 
   const pinch = usePinchGesture({
     onActivate: () => {

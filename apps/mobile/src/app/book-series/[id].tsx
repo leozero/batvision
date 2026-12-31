@@ -8,6 +8,7 @@ import { Alert, ScrollView, Text, View } from "react-native";
 import { BookHeader } from "../../components/BookHeader";
 import { Pressable } from "../../components/Pressable";
 import { ChoiceList, Sheet } from "../../components/Sheet";
+import { TvBookSeries } from "../../components/tv/TvBook";
 import {
   Button,
   COLORS,
@@ -19,6 +20,7 @@ import {
   Screen,
 } from "../../components/ui";
 import { type Schemas, serverUrl } from "../../lib/api";
+import { readLabel } from "../../lib/books";
 import { useErrorText } from "../../lib/errors";
 import { useMeasuredGrid } from "../../lib/layout";
 import { bookSeriesQuery, useKeepBook, useKeepVolumes, useSetRead } from "../../lib/queries";
@@ -48,11 +50,12 @@ export default function BookSeriesScreen() {
   const s = series.data;
   const first = s?.books[0];
   if (!s || !first) return <LoadError onRetry={() => void series.refetch()} />;
+  if (IS_TV) return <TvBookSeries s={s} />;
   const next = s.books.find((b) => b.id === s.next_id) ?? first;
   const allRead = s.books.every((b) => b.read);
 
   const canKeep = (book: Schemas["BookSummary"]) =>
-    !IS_TV && !book.problem && !items.some((i) => i.kind === "book" && i.id === book.id);
+    !book.problem && !items.some((i) => i.kind === "book" && i.id === book.id);
   const volumesLabel = (v: Volumes) =>
     v === "all" ? t("downloads.allNextVolumes") : t("downloads.nextVolumes", { count: Number(v) });
   const keepNext = (v: Volumes) => {
@@ -102,11 +105,7 @@ export default function BookSeriesScreen() {
               icon={<BookOpen color={COLORS.accentInk} size={ui(18)} />}
               onPress={() => router.push(`/read/${next.id}`)}
             >
-              {next.progress > 0
-                ? t("books.resume")
-                : next.number !== null && next.number !== undefined
-                  ? t("books.readVolume", { number: next.number })
-                  : t("books.read")}
+              {readLabel(t, next)}
             </Button>
             <Button
               testID="mark-all"
@@ -116,22 +115,19 @@ export default function BookSeriesScreen() {
             >
               {t(allRead ? "books.markUnread" : "books.markAllRead")}
             </Button>
-            {/* A TV reads nothing (D131). */}
-            {IS_TV ? null : (
-              <Button
-                testID="keep-volumes"
-                loading={keepVolumes.isPending}
-                icon={<Download color={COLORS.fg} size={ui(18)} />}
-                onPress={() => setPicking(true)}
-              >
-                <View className="flex-row items-center gap-1">
-                  <Text numberOfLines={1} className="shrink font-semibold text-fg">
-                    {volumes ? volumesLabel(volumes) : t("mobile.downloadHere")}
-                  </Text>
-                  <ChevronDown color={COLORS.muted} size={ui(16)} />
-                </View>
-              </Button>
-            )}
+            <Button
+              testID="keep-volumes"
+              loading={keepVolumes.isPending}
+              icon={<Download color={COLORS.fg} size={ui(18)} />}
+              onPress={() => setPicking(true)}
+            >
+              <View className="flex-row items-center gap-1">
+                <Text numberOfLines={1} className="shrink font-semibold text-fg">
+                  {volumes ? volumesLabel(volumes) : t("mobile.downloadHere")}
+                </Text>
+                <ChevronDown color={COLORS.muted} size={ui(16)} />
+              </View>
+            </Button>
             {volumes && !arrived ? <Muted>{t("mobile.bookRequested")}</Muted> : null}
             <ErrorText>
               {setRead.error ? t("common.loadError") : failed ? errorText(failed) : null}

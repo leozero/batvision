@@ -163,21 +163,21 @@ export const bookQuery = (id: number) =>
  * A book opened in the reader. Asked again each time it opens (the position may have moved
  * on another device), never while it's open: the pages would load again.
  */
-/** A comic's panels, and the voice (D134). Its address expires like the pages'. */
-export const narrationQuery = (id: number) =>
+export const openBookQuery = (id: number) =>
   queryOptions({
-    queryKey: ["narration", id],
-    queryFn: () => call(api.GET("/api/books/{id}/narration", { params: { path: { id } } })),
+    queryKey: ["open-book", id],
+    queryFn: () => call(api.GET("/api/books/{id}/open", { params: { path: { id } } })),
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
 
-export const openBookQuery = (id: number) =>
+/** A comic's panels (D136). */
+export const panelsQuery = (id: number) =>
   queryOptions({
-    queryKey: ["open-book", id],
-    queryFn: () => call(api.GET("/api/books/{id}/open", { params: { path: { id } } })),
+    queryKey: ["panels", id],
+    queryFn: () => call(api.GET("/api/books/{id}/panels", { params: { path: { id } } })),
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: 0,
     refetchOnWindowFocus: false,
@@ -310,10 +310,10 @@ export const trickplayAdminQuery = queryOptions({
   refetchInterval: (q) => (q.state.data?.waiting || q.state.data?.current ? 3000 : false),
 });
 
-/** Comics read aloud (D134): followed while the queue isn't empty. */
-export const narrationAdminQuery = queryOptions({
-  queryKey: ["admin", "narration"],
-  queryFn: () => call(api.GET("/api/admin/narration")),
+/** Comics panel by panel (D136): followed while the queue isn't empty. */
+export const panelsAdminQuery = queryOptions({
+  queryKey: ["admin", "panels"],
+  queryFn: () => call(api.GET("/api/admin/panels")),
   refetchInterval: (q) => (q.state.data?.waiting || q.state.data?.current ? 3000 : false),
 });
 

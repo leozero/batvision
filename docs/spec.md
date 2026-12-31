@@ -8,7 +8,7 @@
 ## 1. Vision and scope
 
 - **Audience:** personal and family use first, with several users. Then open-source release and Play Store publication.
-- **Full replacement for Jellyfin**, limited to **movies and TV series**, plus **books and comics** read in the web client (D130).
+- **Full replacement for Jellyfin**, limited to **movies and TV series**, plus **books and comics** read on every client (D130, D131, D137).
 - **Code mostly written by AI.** Tests are therefore mandatory: unit tests, and end-to-end (e2e) tests for critical flows.
 - **When to retire Jellyfin** is up to the server owner. It is not a project deliverable.
 
@@ -153,12 +153,12 @@ Libraries of kind `books` hold CBZ and EPUB files (D130).
 - **Facts** (title, author, summary, volume, reading direction) come from the file itself, `ComicInfo.xml` or the EPUB's own metadata, then from its name. Nothing is fetched online. The cover is the first page, or the one the EPUB names.
 - **Progress** is kept per user on the server, for each book: page of a comic, chapter and place in it for an ebook. The last page marks the book as read. The home page has a "Continue reading" row (the book in progress, or the next volume of its series) and one for the books added lately; search finds books too.
 - **Comics:** one page, two pages (alone when the picture is a double page, or the cover) or scrolling; whole page or full width. Manga read from right to left when `ComicInfo.xml` says so or the path contains `manga`; the reader's settings change it, for the whole series and per user.
-- **Panel by panel, aloud** (D134, D135): an administrator has comics prepared by batches of X volumes (Administration, next to the thumbnails), of one series or of all, on the GPU. A prepared volume has one more layout, on the web and on phones and tablets: each key or tap goes to the next panel, enlarged with some of what's around it, and a voice reads its bubbles. The voice can be switched off, or panels follow each other by themselves. On the web, the reader's settings download the whole reading as one MP3. It needs an NVIDIA card with 16 GB and the optional narrator service.
+- **Panel by panel** (D136): an administrator has the panels of comics found by batches of X volumes (Administration, next to the thumbnails), of one series or of all. A prepared volume has one more layout, on every client: each key or tap goes to the next panel, enlarged with some of what's around it. It needs the optional `panels` service, which works on the graphics card when there is an NVIDIA one.
 - **Ebooks:** pages or scrolling, text size, dark, sepia or light, table of contents, links inside the book. A book's scripts never run.
 - **Turning pages:** the sides of the screen, a swipe, or the keyboard. The middle of the screen shows the controls.
 - **Phones and tablets** (D131) have the same shelves and readers as native screens, on Android and iOS: a Books tab when a library of books exists, the rows of the home page, search. Comics zoom with two fingers or a double tap, and a screen held sideways shows two pages.
 - **Offline** (D132): on Android and iOS, a book can be kept on the device, from its page or by holding a volume; from a series' page, the next X unread volumes, or all of them, are kept and refilled as they are read (D133). It's the original file, read without the server; the place reached is sent when the network is back, and the latest reading wins. Section 7 applies (Wi-Fi, quota, deletion a day after the last page).
-- **Not supported:** CBR, CB7 and PDF files; books with DRM (shown as protected); ebooks with a fixed layout, shown as ordinary text; selecting text in an ebook; zooming into a comic in the scrolling layout of the mobile app; keeping books in the desktop app; reading on a TV; the panels and the voice of a comic without the server.
+- **Not supported:** CBR, CB7 and PDF files; books with DRM (shown as protected); ebooks with a fixed layout, shown as ordinary text; selecting text in an ebook; zooming into a comic in the scrolling layout of the mobile app; keeping books in the desktop app or on a TV; the panels of a comic without the server.
 
 ## 6. Authentication and security
 
@@ -259,7 +259,7 @@ A series in the watchlist (D73) is not a subscription: it belongs to the account
 | Web                | No        | Playback, plus control: watchlist, series subscriptions, device rules, quotas, encoding queue, admin |
 | Desktop (Electron) | Yes       | First offline client. It validates the download engine                                               |
 | Android (Expo)     | Yes       | Storage in the app's private space **or** on the SD card, chosen per device                          |
-| Android TV (Expo)  | No (D110) | Playback, quick connect                                                                              |
+| Android TV (Expo)  | No (D110) | Playback, books and comics, quick connect                                                            |
 
 ### 7.9 Desktop client
 
@@ -296,8 +296,9 @@ A series in the watchlist (D73) is not a subscription: it belongs to the account
 - **The Android app itself** (D109): the same APK and Play listing, built on react-native-tvos. It shows in the TV's launcher with its banner; a touchscreen isn't required.
 - **Streaming only** (D110): no downloads, no Downloads tab, no download buttons, no background sync. The server refuses download requests from a TV and leaves it out of the downloads overview, like a browser.
 - **Sign-in** (D111): server address typed with the TV's keyboard, then a quick connect code (spec 6) with a QR code; a password sign-in stays one button away.
-- **Interface** (D112, D128): a rail on the left (Home, Movies, Series, Watchlist, then search and the account) instead of the tab bar, folded to its icons and opening with its labels while the remote is in it; the element under the remote is amber (a ring and a slight zoom on pictures, a fill on buttons); the remote starts on Home's first card and on Play on a detail page. Home shows the item under the remote at the top, its picture behind; Continue watching and Next up are 16:9 cards that play on OK (holding OK opens the page). Detail pages put the picture over the whole screen, the facts and actions on the left, the time left and the end time, the saga under a movie; a show's episodes are a row of 16:9 cards under its seasons, with the one under the remote told about below.
+- **Interface** (D112, D128): a rail on the left (Home, Movies, Series, Books when there are some, Watchlist, then search and the account) instead of the tab bar, folded to its icons and opening with its labels while the remote is in it; the element under the remote is amber (a ring and a slight zoom on pictures, a fill on buttons); the remote starts on Home's first card and on Play on a detail page. Home shows the item under the remote at the top, its picture behind; Continue watching and Next up are 16:9 cards that play on OK (holding OK opens the page). Detail pages put the picture over the whole screen, the facts and actions on the left, the time left and the end time, the saga under a movie; a show's episodes are a row of 16:9 cards under its seasons, with the one under the remote told about below.
 - **Player with the remote** (D112, D128): the title in the top corner with the time, a thick bar, the time left and the end time, the buttons (play, ±10 s, audio and subtitles, quality, next episode) in a row under the bar. OK pauses or plays; left and right seek by 10 s, then 30 s and a minute when pressed in quick succession, the timeline picture following, the jump made once the keys stop; up and down show the controls, which hide 5 s after the last key; on the seek bar, left and right seek, elsewhere they move between buttons; media keys work everywhere; Back drops a seek in progress, then hides the controls, then leaves. No picture in picture.
+- **Books with the remote** (D137): the same shelves and readers as on phones, streamed. Left and right turn towards that side, as the book is read (a manga goes on with left); up and down move along a page wider than the screen or a scrolling one. OK shows the bars (contents, settings, position), where the arrows move between buttons; Back hides them, then leaves. A comic whose panels were found opens panel by panel. Home has "Continue reading" (OK reads, holding OK opens the page) and the books added lately. The same keys work with a gamepad or a keyboard on a phone or a tablet.
 
 ## 8. Milestones
 

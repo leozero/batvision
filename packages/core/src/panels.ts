@@ -1,25 +1,20 @@
-/** Reading a comic panel by panel, and aloud (D134). */
+/** Reading a comic panel by panel (D136). */
 
-import type { Schemas } from "@batvision/api-client";
 import { fitPages, type PageSize } from "./books";
 
-type Narrated = Schemas["NarratedPage"];
-type Line = Schemas["NarratedLine"];
+/** [left, top, width, height], each from 0 to 1 of the page. */
+type Area = readonly number[];
 
-/** What a tap or a key goes to: a panel, or a whole page when `panel` is null. */
-export type Step = { page: number; panel: number | null; lines: Line[] };
+/** What a tap or a key goes to: a panel, or a whole page when `area` is null. */
+export type Step = { page: number; area: Area | null };
 
 /** All the stops of a book. A page without panels, or not prepared yet, is one stop. */
-export function panelSteps(narrated: readonly Narrated[], pages: number): Step[] {
+export function panelSteps(prepared: readonly (readonly Area[])[], pages: number): Step[] {
   const steps: Step[] = [];
   for (let page = 0; page < pages; page++) {
-    const { panels, lines } = narrated[page] ?? { panels: [], lines: [] };
-    if (panels.length < 2) {
-      steps.push({ page, panel: null, lines });
-      continue;
-    }
-    for (const panel of panels.keys())
-      steps.push({ page, panel, lines: lines.filter((l) => (l.panel ?? 0) === panel) });
+    const panels = prepared[page] ?? [];
+    if (panels.length < 2) steps.push({ page, area: null });
+    else for (const area of panels) steps.push({ page, area });
   }
   return steps;
 }
@@ -43,7 +38,7 @@ export type Rect = { left: number; top: number; width: number; height: number };
  * Where the page goes for a panel to be in the middle of the screen, with some of what's
  * around. The page never leaves a side of the screen empty while it could fill it.
  */
-export function focusPage(page: PageSize, area: readonly number[] | null, screen: PageSize): Rect {
+export function focusPage(page: PageSize, area: Area | null, screen: PageSize): Rect {
   const [whole] = fitPages([page], screen, "page");
   if (!whole) return { left: 0, top: 0, width: 0, height: 0 };
   const [left = 0, top = 0, width = 1, height = 1] = area ?? [];
@@ -65,23 +60,3 @@ export function focusPage(page: PageSize, area: readonly number[] | null, screen
     ...size,
   };
 }
-
-/** Bytes of MP3 to a millisecond: the server's are at 64 kbit/s throughout. */
-const BYTES_PER_MS = 8;
-
-/** The sound of a stop, or null when nothing is said there. */
-export function stepSound(audioUrl: string, step: Step | undefined): string | null {
-  const [first, last] = [step?.lines[0], step?.lines.at(-1)];
-  return first && last ? `${audioUrl}/${first.start}-${last.end}.mp3` : null;
-}
-
-/** The line being said, `ms` into the sound of a stop. */
-export function lineAt(step: Step | undefined, ms: number): Line | undefined {
-  const first = step?.lines[0];
-  if (!first) return undefined;
-  return step.lines.filter((l) => (l.start - first.start) / BYTES_PER_MS <= ms).at(-1);
-}
-
-/** Before going on by itself: after the last word, or on a panel where nobody speaks. */
-export const AUTO_PAUSE_MS = 500;
-export const AUTO_SILENT_MS = 2500;

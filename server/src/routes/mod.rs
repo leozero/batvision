@@ -6,6 +6,6 @@ pub mod downloads;
 pub mod home;
 pub mod library;
 pub mod me;
-pub mod narration;
+pub mod panels;
 pub mod playback;
 pub mod system;

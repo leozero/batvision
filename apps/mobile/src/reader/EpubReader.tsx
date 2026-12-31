@@ -10,8 +10,10 @@ import { WebView } from "react-native-webview";
 import { Pressable } from "../components/Pressable";
 import { Button, COLORS, Loading } from "../components/ui";
 import { type Schemas, serverUrl } from "../lib/api";
+import { useKeys } from "../lib/input";
 import { ui } from "../lib/scale";
 import { session } from "../lib/session";
+import { IS_TV } from "../lib/tv";
 import { BarButton, Chips, EndCard, PositionBar, ReaderFrame } from "./frame";
 import { readerHtml } from "./page/html";
 import type { FileForm, FromPage, Look, Place, ToPage } from "./page/messages";
@@ -55,17 +57,20 @@ export function EpubReader({
   const [prefs, setPrefs] = useStored<Prefs>("bv.reader.epub", {
     layout: "pages",
     theme: "dark",
-    size: 110,
+    // Read from the couch (D137).
+    size: IS_TV ? 130 : 110,
   });
   const [place, setPlace] = useState<Place>(() => ({
     section: Math.min(open.section, documents.length - 1),
     fraction: open.section_progress,
   }));
   /** How far the page on screen is, once laid out. */
-  const [paging, setPaging] = useState({ page: 0, count: 1 });
+  const [paging, setPaging] = useState({ page: 0, count: 1, rightToLeft: false });
   const [state, setState] = useState<"loading" | "shown" | "failed">("loading");
   const [ended, setEnded] = useState(false);
-  const [shown, setShown] = useState(true);
+  const byKeys = useKeys();
+  // With a remote, the first key turns the page: the bars wait for OK.
+  const [shown, setShown] = useState(!byKeys);
   /** Another number: a new WebView, when the system killed the page. */
   const [life, setLife] = useState(0);
   const web = useRef<WebView<object>>(null);
@@ -145,10 +150,10 @@ export function EpubReader({
         report({ section: documents.length - 1, section_progress: 1, finished: true });
         return setEnded(true);
       case "place": {
-        const { section, fraction, page, count, moved, last } = message;
+        const { section, fraction, page, count, rightToLeft, moved, last } = message;
         setState("shown");
         setPlace({ section, fraction });
-        setPaging({ page, count });
+        setPaging({ page, count, rightToLeft });
         if (!moved) return;
         setEnded(false);
         report({
@@ -161,7 +166,7 @@ export function EpubReader({
   };
 
   if (!look || !prefs) return <Loading />;
-  const { page, count } = paging;
+  const { page, count, rightToLeft } = paging;
   const progress = bookProgress(
     sizes,
     place.section,
@@ -174,10 +179,25 @@ export function EpubReader({
     say({ type: "go", place: to });
   };
 
+  const turn = (step: 1 | -1) => say({ type: "turn", step });
+
   return (
     <ReaderFrame
       open={open}
-      shown={shown || ended}
+      // A failure has its button: the remote must get to it.
+      shown={shown || state === "failed"}
+      ended={ended}
+      onShow={setShown}
+      keys={{
+        left: () => turn(rightToLeft ? 1 : -1),
+        right: () => turn(rightToLeft ? -1 : 1),
+        next: () => turn(1),
+        previous: () => turn(-1),
+        scroll: (by) => {
+          if (prefs.layout === "scroll") turn(by);
+          return prefs.layout === "scroll";
+        },
+      }}
       background={background}
       notSaved={failed}
       contents={
@@ -225,6 +245,7 @@ export function EpubReader({
               <Text className="w-16 text-center text-sm text-fg">{prefs.size} %</Text>
               <BarButton
                 testID="text-larger"
+                tvFocus
                 label={t("reader.larger")}
                 disabled={prefs.size >= TEXT_SIZES.max}
                 onPress={() => setPrefs({ size: prefs.size + TEXT_SIZES.step })}
@@ -276,9 +297,7 @@ export function EpubReader({
           { name: "next", label: t("reader.nextPage") },
           { name: "previous", label: t("reader.previousPage") },
         ]}
-        onAccessibilityAction={(e) =>
-          say({ type: "turn", step: e.nativeEvent.actionName === "next" ? 1 : -1 })
-        }
+        onAccessibilityAction={(e) => turn(e.nativeEvent.actionName === "next" ? 1 : -1)}
       >
         <WebView<object>
           key={life}
@@ -286,6 +305,8 @@ export function EpubReader({
           testID="epub"
           source={source}
           style={{ flex: 1, backgroundColor: background }}
+          // The keys are the reader's: a WebView would keep them.
+          focusable={!byKeys}
           onMessage={(e) => onMessage(JSON.parse(e.nativeEvent.data) as FromPage)}
           // Our page, the book in its frame, nothing else: links open outside.
           originWhitelist={["*"]}
@@ -326,6 +347,7 @@ export function EpubReader({
                   {t("reader.pageError")}
                 </Text>
                 <Button
+                  tvFocus
                   onPress={() => {
                     start();
                     onReload();

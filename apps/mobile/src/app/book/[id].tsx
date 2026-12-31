@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { ScrollView, View } from "react-native";
 import { BookHeader } from "../../components/BookHeader";
 import { LocalMark } from "../../components/Detail";
+import { TvBook } from "../../components/tv/TvBook";
 import {
   Button,
   COLORS,
@@ -36,6 +37,7 @@ export default function BookScreen() {
   if (book.isPending) return <Loading />;
   const b = book.data;
   if (!b) return <LoadError onRetry={() => void book.refetch()} />;
+  if (IS_TV) return <TvBook b={b} />;
   return (
     <Screen>
       <ScrollView contentContainerClassName="pb-10">
@@ -68,7 +70,7 @@ export default function BookScreen() {
                 </Button>
                 {local ? (
                   <LocalMark kind="book" id={id} />
-                ) : IS_TV ? null : (
+                ) : (
                   <Button
                     testID="download"
                     icon={<Download color={COLORS.fg} size={ui(18)} />}

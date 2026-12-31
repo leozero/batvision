@@ -85,12 +85,52 @@ export function TvProgress({
   );
 }
 
+/** A book's cover, over itself blurred: it has no wide picture. */
+export function TvCover({
+  uri,
+  height,
+  top,
+  right,
+}: {
+  uri: string;
+  height: number;
+  top: number;
+  right: number;
+}) {
+  return (
+    <>
+      <Image
+        source={{ uri }}
+        style={{ position: "absolute", inset: 0, opacity: 0.45 }}
+        contentFit="cover"
+        blurRadius={24}
+        transition={300}
+      />
+      <Image
+        source={{ uri }}
+        style={{
+          position: "absolute",
+          top,
+          right,
+          height,
+          width: (height * 2) / 3,
+          borderRadius: 8,
+          zIndex: 1,
+        }}
+        contentFit="cover"
+        transition={300}
+      />
+    </>
+  );
+}
+
 /**
  * The top of a movie or show page on a TV (D128): its picture over the whole screen, the
  * title, facts, summary and actions on the left, as on the web. The Back key leaves.
  */
 export function TvDetailHero({
   backdrop,
+  cover,
   kicker,
   title,
   meta,
@@ -98,7 +138,9 @@ export function TvDetailHero({
   actions,
   footer,
 }: {
-  backdrop: string | undefined;
+  backdrop?: string;
+  /** A book's cover, instead of a wide picture. */
+  cover?: string;
   kicker?: string | null;
   title: string;
   meta: ReactNode;
@@ -110,7 +152,7 @@ export function TvDetailHero({
 }) {
   return (
     // With a picture, the rows start low, under most of it; without one, right away.
-    <View style={{ minHeight: backdrop ? 420 : undefined }}>
+    <View style={{ minHeight: backdrop ? 420 : cover ? 350 : undefined }}>
       <View
         style={{ position: "absolute", top: 0, left: 0, right: 0, height: 540 }}
         pointerEvents="none"
@@ -123,6 +165,7 @@ export function TvDetailHero({
             transition={300}
           />
         ) : null}
+        {cover ? <TvCover uri={cover} height={270} top={50} right={64} /> : null}
         <View
           style={{
             position: "absolute",

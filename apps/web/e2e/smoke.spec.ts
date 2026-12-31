@@ -450,7 +450,7 @@ test("a manga reads from right to left, two pages at a time, and resumes", async
   await expect(page.getByRole("button", { name: /non lu : Tome 1/ })).toBeAttached();
 });
 
-test("a comic prepared by the admin is read panel by panel, aloud", async () => {
+test("a comic prepared by the admin is read panel by panel", async () => {
   await page.goto("/admin?tab=encodes");
   await expect(page.getByText("0 tome sur 2 est prêt")).toBeVisible();
   await page.getByLabel("Série").selectOption({ label: "Akira (0/2)" });
@@ -463,9 +463,6 @@ test("a comic prepared by the admin is read panel by panel, aloud", async () => 
   await page.getByRole("link", { name: /Tome 1/ }).click();
   await expect(position()).toHaveText("1 / 6");
   await page.getByRole("button", { name: "Réglages de lecture" }).click();
-  const mp3 = page.waitForEvent("download");
-  await page.getByRole("link", { name: "Télécharger la lecture (MP3)" }).click();
-  expect((await mp3).suggestedFilename()).toBe("Akira 1.mp3");
   await page.getByRole("button", { name: "Case par case" }).click();
   await page.keyboard.press("Escape");
 
@@ -479,12 +476,9 @@ test("a comic prepared by the admin is read panel by panel, aloud", async () => 
   await expect.poll(async () => (await place()).height).toBeCloseTo(0.8 * 900, 0);
   const first = await place();
   expect(first.y).toBeGreaterThanOrEqual(0);
-  await expect(page.getByTestId("bubble")).toBeVisible();
 
-  // The next key goes to the left panel, and says it.
-  const said = page.waitForResponse((r) => /\/narration\/.+\/\d+-\d+\.mp3$/.test(r.url()));
+  // The next key goes to the left panel.
   await page.keyboard.press("ArrowLeft");
-  expect([200, 206]).toContain((await said).status());
   await expect.poll(async () => (await place()).x).toBeLessThan(first.x);
   await expect(position()).toHaveText("1 / 6");
   // So does a click on most of the screen, here to the next page. And back.
@@ -494,14 +488,16 @@ test("a comic prepared by the admin is read panel by panel, aloud", async () => 
   await expect(position()).toHaveText("1 / 6");
   await expect.poll(async () => (await place()).x).toBeLessThan(first.x);
 
-  // By itself, to the end of the volume.
+  // After the last panel, the end of the volume.
   await page.keyboard.press("End");
   await expect(position()).toHaveText("6 / 6");
-  await page.getByRole("button", { name: "Afficher ou masquer" }).click();
-  await page.getByRole("button", { name: "Enchaîner les cases" }).click();
-  await expect(page.getByTestId("reader-end")).toBeVisible({ timeout: 10_000 });
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByTestId("reader-end")).toBeVisible();
 
   // The other books keep whole pages; this one goes back to them.
+  await page.keyboard.press("ArrowRight");
+  await page.getByRole("button", { name: "Afficher ou masquer" }).click();
   await page.getByRole("button", { name: "Réglages de lecture" }).click();
   await page.getByRole("button", { name: "Auto", exact: true }).click();
   await page.keyboard.press("Escape");

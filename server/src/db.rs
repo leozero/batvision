@@ -57,22 +57,32 @@ mod tests {
 
     use super::*;
 
-    /// The books migration replaces `libraries.kind`: done by rebuilding the table, it
-    /// would take every movie and series with it.
-    #[tokio::test]
-    async fn the_books_migration_keeps_existing_libraries() {
+    /// A database as it was just before a migration.
+    async fn before(version: i64) -> Db {
         let options = SqliteConnectOptions::from_str("sqlite::memory:").unwrap();
         let db = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(options.foreign_keys(true))
             .await
             .unwrap();
-        let all = sqlx::migrate!();
+        let earlier = sqlx::migrate!()
+            .iter()
+            .filter(|m| m.version < version)
+            .cloned()
+            .collect();
         let before = Migrator {
-            migrations: Cow::Owned(all.iter().filter(|m| m.version < 22).cloned().collect()),
+            migrations: Cow::Owned(earlier),
             ..Migrator::DEFAULT
         };
         before.run(&db).await.unwrap();
+        db
+    }
+
+    /// The books migration replaces `libraries.kind`: done by rebuilding the table, it
+    /// would take every movie and series with it.
+    #[tokio::test]
+    async fn the_books_migration_keeps_existing_libraries() {
+        let db = before(22).await;
         sqlx::raw_sql(
             "INSERT INTO libraries (id, name, kind, path, created_at)
                VALUES (1, 'Films', 'movies', 'Movies', 1), (2, 'Séries', 'series', 'Shows', 1);
@@ -92,7 +102,7 @@ mod tests {
         .execute(&db)
         .await
         .unwrap();
-        all.run(&db).await.unwrap();
+        sqlx::migrate!().run(&db).await.unwrap();
         let kinds: Vec<String> = sqlx::query_scalar("SELECT kind FROM libraries ORDER BY id")
             .fetch_all(&db)
             .await
@@ -113,5 +123,46 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(downloads, 2);
+    }
+    /// Comics prepared to be read aloud stay prepared, their panels only (D136).
+    #[tokio::test]
+    async fn the_panels_migration_keeps_the_panels_found() {
+        let db = before(26).await;
+        sqlx::raw_sql(
+            r#"INSERT INTO libraries (id, name, kind, path, created_at)
+                 VALUES (1, 'Books', 'books', 'Books', 1);
+               INSERT INTO books (id, library_id, path, format, title, size_bytes, modified_at, added_at)
+                 VALUES (7, 1, 'Books/Akira.cbz', 'cbz', 'Akira', 5, 6, 1);
+               INSERT INTO narrations
+                   (book_id, size_bytes, modified_at, state, pages_done, audio_bytes, updated_at)
+                 VALUES (7, 5, 6, 'ready', 2, 99, 1);
+               INSERT INTO narration_pages (book_id, page, content_json) VALUES
+                 (7, 0, '{"panels":[],"lines":[]}'),
+                 (7, 1, '{"panels":[[0.5,0.0,0.5,1.0],[0.0,0.1234,0.5,1.0]],"lines":[{"panel":0,"area":[0,0,1,1],"text":"a","start":0,"end":99}]}');"#,
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::migrate!().run(&db).await.unwrap();
+        let pages: Vec<String> =
+            sqlx::query_scalar("SELECT panels_json FROM panel_pages ORDER BY page")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        assert_eq!(pages, ["[]", "[[0.5,0.0,0.5,1.0],[0.0,0.1234,0.5,1.0]]"]);
+        let state: (String, i64) = sqlx::query_as("SELECT state, pages_done FROM book_panels")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(state, ("ready".into(), 2));
+        // They still go with their book.
+        sqlx::query("DELETE FROM books").execute(&db).await.unwrap();
+        let left: i64 = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM book_panels) + (SELECT COUNT(*) FROM panel_pages)",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert_eq!(left, 0);
     }
 }

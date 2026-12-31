@@ -1,8 +1,7 @@
 import { type Fit, fitPages, spreadOf, spreads } from "@batvision/core/books";
 import { panelSteps, stepOfPage } from "@batvision/core/panels";
 import { useQuery } from "@tanstack/react-query";
-import { Pause, Play, Volume2, VolumeX } from "lucide-react-native";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   FlatList,
@@ -11,21 +10,22 @@ import {
   Pressable,
   View,
 } from "react-native";
-import { COLORS, Loading } from "../components/ui";
+import { Loading } from "../components/ui";
 import { api, call, type Schemas, serverUrl } from "../lib/api";
-import { narrationQuery } from "../lib/queries";
-import { ui } from "../lib/scale";
-import { BarButton, Chips, EndCard, PositionBar, ReaderFrame } from "./frame";
+import { useKeys } from "../lib/input";
+import { panelsQuery } from "../lib/queries";
+import { IS_TV } from "../lib/tv";
+import { Chips, EndCard, PositionBar, ReaderFrame } from "./frame";
 import { PageImage } from "./PageImage";
 import { Panels } from "./Panels";
-import { Spread } from "./Spread";
+import { type Scroller, Spread } from "./Spread";
 import type { LocalFiles } from "./source";
 import { useProgress } from "./useProgress";
 import { useStored } from "./useStored";
 import type { Size } from "./zoom";
 
 type Layout = "auto" | "single" | "double" | "scroll" | "panels";
-type Prefs = { layout: Layout; fit: Fit; voice: boolean; advance: boolean };
+type Prefs = { layout: Layout; fit: Fit };
 
 type Props = {
   open: Schemas["OpenBook"];
@@ -48,16 +48,17 @@ export function ComicReader({ open, local, onReload }: Props) {
   const { pages, book } = open;
   const { report, failed } = useProgress(book.id, local !== null);
   const [prefs, setPrefs] = useStored<Prefs>("bv.reader.comic", {
-    layout: "auto",
+    // From the couch, a whole page is too small to read (D137).
+    layout: IS_TV ? "panels" : "auto",
     fit: "page",
-    voice: true,
-    advance: false,
   });
   const [rightToLeft, setRightToLeft] = useState(open.right_to_left);
   const [directionFailed, setDirectionFailed] = useState(false);
   const [page, setPage] = useState(() => Math.min(open.section, pages.length - 1));
   const [ended, setEnded] = useState(false);
-  const [shown, setShown] = useState(true);
+  const byKeys = useKeys();
+  // With a remote, the first key turns the page: the bars wait for OK.
+  const [shown, setShown] = useState(!byKeys);
   const [screen, setScreen] = useState<Size | null>(null);
   /** Where to jump to, once: each value is a new request. */
   const [jump, setJump] = useState<{ page: number } | null>(null);
@@ -70,24 +71,25 @@ export function ComicReader({ open, local, onReload }: Props) {
   const lastPage = pages.length - 1;
   // A book kept on this device doesn't know whether it was prepared since: the server does,
   // when it can be reached.
-  const narration = useQuery({
-    ...narrationQuery(book.id),
-    enabled: local !== null || open.narrated_pages > 0,
+  const panels = useQuery({
+    ...panelsQuery(book.id),
+    enabled: local !== null || open.panel_pages > 0,
     retry: local === null,
   });
-  const byPanel = local ? narration.isSuccess : open.narrated_pages > 0 && !narration.isError;
+  const byPanel = local ? panels.isSuccess : open.panel_pages > 0 && !panels.isError;
   // Asked for in another book, and this one isn't prepared: whole pages.
   const layout = prefs?.layout === "panels" && !byPanel ? "auto" : prefs?.layout;
   const scrolling = layout === "scroll";
   const guided = layout === "panels";
   const steps = useMemo(
-    () => (guided && narration.data ? panelSteps(narration.data.pages, pages.length) : []),
-    [guided, narration.data, pages.length],
+    () => (guided && panels.data ? panelSteps(panels.data.pages, pages.length) : []),
+    [guided, panels.data, pages.length],
   );
   /** Panel of the page. */
   const [panel, setPanel] = useState(0);
   const firstStep = stepOfPage(steps, page);
   const stepAt = steps[firstStep + panel]?.page === page ? firstStep + panel : firstStep;
+  const step = steps[stepAt];
 
   /** The reader moved: to pages, or past the last one. */
   const onPlace = useCallback(
@@ -127,7 +129,9 @@ export function ComicReader({ open, local, onReload }: Props) {
       .catch(() => setDirectionFailed(true));
   };
 
-  const advance = !!prefs?.advance && prefs.voice;
+  /** The pages on screen, for the remote. */
+  const control = useRef<Control>(null);
+  const move = (by: 1 | -1) => (guided ? goPanel(by) : control.current?.turn(by));
   const hide = useCallback(() => setShown(false), []);
   const toggle = useCallback(() => setShown((s) => !s), []);
   const common = {
@@ -141,16 +145,27 @@ export function ComicReader({ open, local, onReload }: Props) {
     jump,
     onToggle: toggle,
     onTurn: hide,
+    control,
   };
   return (
     <ReaderFrame
       open={open}
-      shown={shown || ended}
+      shown={shown}
+      ended={ended}
+      onShow={setShown}
+      keys={{
+        left: () => move(rightToLeft ? 1 : -1),
+        right: () => move(rightToLeft ? -1 : 1),
+        next: () => move(1),
+        previous: () => move(-1),
+        scroll: (by) => !guided && !!control.current?.scroll(by),
+      }}
       notSaved={failed}
       settings={
         prefs && layout ? (
           <>
             <Chips
+              tvFocus
               label={t("reader.layout")}
               value={layout}
               onChange={(layout) => setPrefs({ layout })}
@@ -193,49 +208,17 @@ export function ComicReader({ open, local, onReload }: Props) {
         ) : null
       }
       footer={
-        <>
-          <PositionBar
-            value={page}
-            max={lastPage}
-            reversed={rightToLeft && !scrolling}
-            text={(n) => t("reader.pageOf", { page: n + 1, total: pages.length })}
-            onMove={(to) => {
-              setPanel(0);
-              setJump({ page: to });
-              onPlace([to]);
-            }}
-          />
-          {guided && prefs ? (
-            <View className="flex-row justify-center gap-6 pb-2">
-              <BarButton
-                testID="voice"
-                label={t("reader.voice")}
-                selected={prefs.voice}
-                onPress={() => setPrefs({ voice: !prefs.voice })}
-              >
-                {prefs.voice ? (
-                  <Volume2 color={COLORS.fg} size={ui(22)} />
-                ) : (
-                  <VolumeX color={COLORS.fg} size={ui(22)} />
-                )}
-              </BarButton>
-              <BarButton
-                testID="advance"
-                label={t("reader.autoAdvance")}
-                selected={advance}
-                onPress={() =>
-                  setPrefs(advance ? { advance: false } : { advance: true, voice: true })
-                }
-              >
-                {advance ? (
-                  <Pause color={COLORS.fg} size={ui(22)} />
-                ) : (
-                  <Play color={COLORS.fg} size={ui(22)} />
-                )}
-              </BarButton>
-            </View>
-          ) : null}
-        </>
+        <PositionBar
+          value={page}
+          max={lastPage}
+          reversed={rightToLeft && !scrolling}
+          text={(n) => t("reader.pageOf", { page: n + 1, total: pages.length })}
+          onMove={(to) => {
+            setPanel(0);
+            setJump({ page: to });
+            onPlace([to]);
+          }}
+        />
       }
     >
       <View
@@ -248,17 +231,13 @@ export function ComicReader({ open, local, onReload }: Props) {
         {!prefs || !screen ? null : guided ? (
           ended ? (
             <EndCard open={open} />
-          ) : narration.data ? (
+          ) : step ? (
             <Panels
-              narration={narration.data}
-              steps={steps}
-              at={stepAt}
+              step={step}
               page={pages[page] ?? screen}
               total={pages.length}
               screen={screen}
               rightToLeft={rightToLeft}
-              voice={prefs.voice}
-              advance={advance}
               onMove={goPanel}
               onToggle={toggle}
               onReload={retry}
@@ -299,7 +278,15 @@ export function ComicReader({ open, local, onReload }: Props) {
   );
 }
 
+/** What the remote asks of the pages (D137). */
+type Control = {
+  turn: (by: 1 | -1) => void;
+  /** False when there's nothing to scroll: the page is whole on screen, or at its top. */
+  scroll: (by: 1 | -1) => boolean;
+};
+
 type ViewProps = Props & {
+  control: RefObject<Control | null>;
   attempt: number;
   screen: Size;
   fit: Fit;
@@ -339,6 +326,7 @@ function PageList({
   onPlace,
   onToggle,
   onTurn,
+  control,
   attempt,
   onReload,
 }: ViewProps & { rightToLeft: boolean; groups: number[][] }) {
@@ -378,6 +366,17 @@ function PageList({
     show(to, true);
     onPlace(groups[to] ?? null);
   };
+  const scroller = useRef<Scroller>(null);
+  useImperativeHandle(control, () => ({
+    turn,
+    scroll: (by) => {
+      if (fit !== "width") return false;
+      if (scroller.current?.scroll(by)) return true;
+      // Past the bottom of a page, the next one.
+      if (by === 1) turn(1);
+      return by === 1;
+    },
+  }));
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, layoutMeasurement } = e.nativeEvent;
     // The screen is turning: these are another list's distances.
@@ -465,6 +464,7 @@ function PageList({
               onSide={(side) => turn((side === "left") === rightToLeft ? 1 : -1)}
               onMiddle={onToggle}
               onZoom={setZoomed}
+              scroller={active ? scroller : undefined}
             >
               {(sharp) =>
                 shown.map(({ n, size }) => (
@@ -501,6 +501,7 @@ function Column({
   onPlace,
   onToggle,
   onTurn,
+  control,
   attempt,
   onReload,
 }: ViewProps) {
@@ -520,17 +521,33 @@ function Column({
     return { sizes, tops, total };
   }, [pages, width]);
   const first = useRef(page).current;
+  /** Where the column is, or is going. */
+  const offset = useRef(tops[first] ?? 0);
   const dragging = useRef(false);
   const seen = useRef(jump);
   if (seen.current !== jump) {
     seen.current = jump;
     dragging.current = false;
-    if (jump)
-      queueMicrotask(() =>
-        list.current?.scrollToOffset({ offset: tops[jump.page] ?? 0, animated: false }),
-      );
+    if (jump) {
+      const to = tops[jump.page] ?? 0;
+      offset.current = to;
+      queueMicrotask(() => list.current?.scrollToOffset({ offset: to, animated: false }));
+    }
   }
   const finished = useRef(false);
+  useImperativeHandle(control, () => {
+    const scroll = (by: 1 | -1) => {
+      if (by < 0 && offset.current <= 0) return false;
+      // As a finger would: what it shows is where the reader is.
+      dragging.current = true;
+      onTurn();
+      const to = offset.current + by * screen.height * 0.85;
+      offset.current = Math.min(total, Math.max(0, to));
+      list.current?.scrollToOffset({ offset: offset.current, animated: true });
+      return true;
+    };
+    return { turn: scroll, scroll };
+  });
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, layoutMeasurement } = e.nativeEvent;
     if (!dragging.current || Math.abs(layoutMeasurement.width - screen.width) > 1) return;
@@ -568,6 +585,12 @@ function Column({
         onTurn();
       }}
       onScroll={onScroll}
+      onScrollEndDrag={(e) => {
+        offset.current = e.nativeEvent.contentOffset.y;
+      }}
+      onMomentumScrollEnd={(e) => {
+        offset.current = e.nativeEvent.contentOffset.y;
+      }}
       ListFooterComponent={
         <View style={{ height: screen.height }}>
           <EndCard open={open} />

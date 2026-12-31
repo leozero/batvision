@@ -15,7 +15,7 @@ on:
       - Dockerfile
       - .dockerignore
       - .github/workflows/docker.yml
-      - narrator/**
+      - panels/**
   workflow_dispatch:
 
 permissions:
@@ -37,8 +37,8 @@ jobs:
         include:
           - image: batvision
             context: .
-          - image: batvision-narrator
-            context: narrator
+          - image: batvision-panels
+            context: panels
     env:
       # The commit CI checked, not whatever main is now.
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}

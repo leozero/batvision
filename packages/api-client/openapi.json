@@ -470,18 +470,18 @@
         ]
       }
     },
-    "/api/admin/narration": {
+    "/api/admin/panels": {
       "get": {
         "tags": [
           "admin"
         ],
-        "operationId": "narration_overview",
+        "operationId": "panels_overview",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NarrationOverview"
+                  "$ref": "#/components/schemas/PanelsOverview"
                 }
               }
             }
@@ -494,18 +494,18 @@
         ]
       }
     },
-    "/api/admin/narration/generate": {
+    "/api/admin/panels/generate": {
       "post": {
         "tags": [
           "admin"
         ],
-        "summary": "Has comics read aloud in the background, one at a time.",
-        "operationId": "generate_narration",
+        "summary": "Has the panels of comics found in the background, one comic at a time.",
+        "operationId": "find_panels",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GenerateNarration"
+                "$ref": "#/components/schemas/FindPanels"
               }
             }
           },
@@ -516,7 +516,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NarrationQueued"
+                  "$ref": "#/components/schemas/PanelsQueued"
                 }
               }
             }
@@ -538,13 +538,13 @@
         ]
       }
     },
-    "/api/admin/narration/queue": {
+    "/api/admin/panels/queue": {
       "delete": {
         "tags": [
           "admin"
         ],
-        "summary": "Empties the queue. What is done of the comic being made is kept.",
-        "operationId": "stop_narration",
+        "summary": "Empties the queue. What is done of the comic in progress is kept.",
+        "operationId": "stop_panels",
         "responses": {
           "204": {}
         },
@@ -1464,51 +1464,6 @@
         }
       }
     },
-    "/api/books/narration/{token}/{name}": {
-      "get": {
-        "tags": [
-          "books"
-        ],
-        "summary": "Lines that follow each other (`<start>-<end>.mp3`), or the whole comic (`book.mp3`).",
-        "operationId": "narration_sound",
-        "parameters": [
-          {
-            "name": "token",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "download",
-            "in": "query",
-            "description": "Save the whole book as a file rather than play it.",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "audio/mpeg": {}
-            }
-          },
-          "206": {},
-          "404": {}
-        }
-      }
-    },
     "/api/books/pages/{token}/{page}": {
       "get": {
         "tags": [
@@ -1774,51 +1729,6 @@
         ]
       }
     },
-    "/api/books/{id}/narration": {
-      "get": {
-        "tags": [
-          "books"
-        ],
-        "summary": "A comic's panels and lines, page by page.",
-        "operationId": "book_narration",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BookNarration"
-                }
-              }
-            }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ]
-      }
-    },
     "/api/books/{id}/offline": {
       "get": {
         "tags": [
@@ -1909,6 +1819,51 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/api/books/{id}/panels": {
+      "get": {
+        "tags": [
+          "books"
+        ],
+        "summary": "A comic's panels, page by page.",
+        "operationId": "book_panels",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookPanels"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -4336,30 +4291,25 @@
           "epub"
         ]
       },
-      "BookNarration": {
+      "BookPanels": {
         "type": "object",
         "required": [
-          "audio_url",
           "pages"
         ],
         "properties": {
-          "audio_url": {
-            "type": "string",
-            "description": "The sound from one byte to another is at `{audio_url}/{start}-{end}.mp3`: cut where\nlines start and end, at 64 kbit/s throughout, so that bytes tell the time (8 a ms)."
-          },
-          "mp3_url": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The whole comic as one MP3, once made. `?download=true` saves it."
-          },
           "pages": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/NarratedPage"
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                }
+              }
             },
-            "description": "From the first page. Shorter than the book while it is being made."
+            "description": "The panels of each page in reading order, as [left, top, width, height] from 0 to 1\nof the page. From the first page; shorter than the book while it is being prepared."
           }
         }
       },
@@ -5517,7 +5467,7 @@
           }
         }
       },
-      "GenerateNarration": {
+      "FindPanels": {
         "type": "object",
         "properties": {
           "count": {
@@ -6404,221 +6354,6 @@
           }
         }
       },
-      "NarratedLine": {
-        "type": "object",
-        "required": [
-          "area",
-          "text",
-          "start",
-          "end"
-        ],
-        "properties": {
-          "area": {
-            "type": "array",
-            "items": {
-              "type": "number",
-              "format": "double"
-            },
-            "description": "Its bubble."
-          },
-          "end": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "panel": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "description": "Index in the page's panels; `None` when the page has none.",
-            "minimum": 0
-          },
-          "start": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Where it is in the book's MP3, in bytes."
-          },
-          "text": {
-            "type": "string"
-          }
-        }
-      },
-      "NarratedPage": {
-        "type": "object",
-        "description": "A page's panels and lines, in reading order.",
-        "required": [
-          "panels",
-          "lines"
-        ],
-        "properties": {
-          "lines": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NarratedLine"
-            }
-          },
-          "panels": {
-            "type": "array",
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "number",
-                "format": "double"
-              }
-            }
-          }
-        }
-      },
-      "NarrationInProgress": {
-        "type": "object",
-        "description": "The book being made.",
-        "required": [
-          "book_id",
-          "title",
-          "pages_done",
-          "pages"
-        ],
-        "properties": {
-          "book_id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "number": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "format": "double",
-            "description": "Volume or issue number."
-          },
-          "pages": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "pages_done": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "series_title": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "title": {
-            "type": "string"
-          }
-        }
-      },
-      "NarrationOverview": {
-        "type": "object",
-        "required": [
-          "available",
-          "books",
-          "ready",
-          "failed",
-          "waiting",
-          "series"
-        ],
-        "properties": {
-          "available": {
-            "type": "boolean",
-            "description": "Whether this server has a narrator (`BATVISION_NARRATOR_URL`)."
-          },
-          "books": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Comics that can be read aloud."
-          },
-          "current": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/NarrationInProgress"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "failed": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "problem": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/NarratorProblem"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "ready": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "series": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/NarrationSeries"
-            }
-          },
-          "waiting": {
-            "type": "integer",
-            "format": "int64",
-            "description": "In the queue, the one being made included."
-          }
-        }
-      },
-      "NarrationQueued": {
-        "type": "object",
-        "required": [
-          "queued"
-        ],
-        "properties": {
-          "queued": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "NarrationSeries": {
-        "type": "object",
-        "description": "How the comics of a series stand, or those without one.",
-        "required": [
-          "id",
-          "title",
-          "books",
-          "ready"
-        ],
-        "properties": {
-          "books": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "ready": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "title": {
-            "type": "string"
-          }
-        }
-      },
-      "NarratorProblem": {
-        "type": "string",
-        "description": "What keeps the narrator from working.",
-        "enum": [
-          "unreachable",
-          "starting",
-          "gpu_busy"
-        ]
-      },
       "OfflineBook": {
         "type": "object",
         "description": "What a device keeps with the file, to read it without the server.",
@@ -6696,7 +6431,7 @@
           "section",
           "section_progress",
           "pages",
-          "narrated_pages"
+          "panel_pages"
         ],
         "properties": {
           "book": {
@@ -6711,11 +6446,6 @@
                 "type": "null"
               }
             ]
-          },
-          "narrated_pages": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Pages, from the first, that can be read panel by panel and aloud (D134)."
           },
           "next_id": {
             "type": [
@@ -6736,6 +6466,11 @@
               "null"
             ],
             "description": "CBZ: page `n` (from 0) is at `{pages_url}/{n}`."
+          },
+          "panel_pages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pages, from the first, that can be read panel by panel (D136)."
           },
           "previous_id": {
             "type": [
@@ -6818,6 +6553,155 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "PanelsInProgress": {
+        "type": "object",
+        "description": "The book being gone through.",
+        "required": [
+          "book_id",
+          "title",
+          "pages_done",
+          "pages"
+        ],
+        "properties": {
+          "book_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "number": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Volume or issue number."
+          },
+          "pages": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pages_done": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "series_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "PanelsOverview": {
+        "type": "object",
+        "required": [
+          "available",
+          "books",
+          "ready",
+          "failed",
+          "waiting",
+          "series"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "Whether this server has a panel finder (`BATVISION_PANELS_URL`)."
+          },
+          "books": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Comics that can be read panel by panel, once prepared."
+          },
+          "current": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PanelsInProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PanelsProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ready": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PanelsSeries"
+            }
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In the queue, the one in progress included."
+          }
+        }
+      },
+      "PanelsProblem": {
+        "type": "string",
+        "description": "What keeps the finder from working.",
+        "enum": [
+          "unreachable",
+          "gpu_busy"
+        ]
+      },
+      "PanelsQueued": {
+        "type": "object",
+        "required": [
+          "queued"
+        ],
+        "properties": {
+          "queued": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PanelsSeries": {
+        "type": "object",
+        "description": "How the comics of a series stand, or those without one.",
+        "required": [
+          "id",
+          "title",
+          "books",
+          "ready"
+        ],
+        "properties": {
+          "books": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ready": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
